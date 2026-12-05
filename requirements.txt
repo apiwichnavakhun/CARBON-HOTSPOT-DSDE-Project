@@ -7,3 +7,6 @@ ipykernel
 requests
 beautifulsoup4
 lxml
+streamlit
+pydeck
+plotly
