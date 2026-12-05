@@ -1,0 +1,9 @@
+﻿vehicle_type,avg_passengers,g_co2_per_passenger_km,g_co2_per_vehicle_km,region,table_note,source_url,scraped_at
+Train,156.0,14.0,2184.0,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Small car,4.0,42.0,168.0,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Big car,4.0,55.0,220.0,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Bus,12.7,68.0,863.6,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Motorbike,1.2,72.0,86.4,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Small car,1.5,104.0,156.0,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Big car,1.5,158.0,237.0,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00
+Plane,88.0,285.0,25080.0,Europe,The following table compares the emissions of the different transport means for passenger transport in Europe:,https://en.wikipedia.org/wiki/Environmental_impact_of_transport,2026-12-05T05:50:17+00:00

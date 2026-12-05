@@ -1,0 +1,9 @@
+# Lakehouse notebook (lakehouse_template (1).ipynb)
+pyducklake[pandas]
+pytz
+ipykernel
+
+# Scrapers (scrapers/)
+requests
+beautifulsoup4
+lxml
