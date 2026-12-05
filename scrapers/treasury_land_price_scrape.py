@@ -4,7 +4,7 @@ Source: The Treasury Department (กรมธนารักษ์) via Thailand
 Dataset: ราคาประเมินที่ดิน กรุงเทพมหานคร (2,281,482 parcels, THB/sq.wah)
 
 วิธีรัน:
-    python scrapers/scrape_web1.py
+    python scrapers/treasury_land_price_scrape.py
 """
 
 import math
@@ -121,7 +121,7 @@ def utm47n_to_dol_sheet(easting: float, northing: float) -> tuple[str, str]:
     return utmmap3, utmmap4
 
 
-def scrape_web1() -> pd.DataFrame:
+def scrape_treasury_land_price() -> pd.DataFrame:
     scraped_at = datetime.now(BKK).isoformat(timespec="seconds")
     land_csv = CACHE_LAND_CSV if CACHE_LAND_CSV.exists() else (OUTPUT_DIR / "_land_10_bangkok.csv")
     if not land_csv.exists():
@@ -204,7 +204,7 @@ def scrape_web1() -> pd.DataFrame:
 
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    df = scrape_web1()
+    df = scrape_treasury_land_price()
     df.to_csv(OUTPUT_PATH, index=False, encoding="utf-8-sig")
     print(f"Saved {len(df)} rows to {OUTPUT_PATH}")
 
