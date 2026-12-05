@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import pydeck as pdk
@@ -17,14 +16,17 @@ GOLD_DIRS = (ROOT_DIR / "data" / "gold", ROOT_DIR / "exports")
 EVENTS_PATH = ROOT_DIR / "raw_data" / "vehicle_counts.csv"
 CAMERA_INFO_PATH = ROOT_DIR / "raw_data" / "cctv_info.csv"
 DISTRICT_BOUNDARY_PATH = ROOT_DIR / "data" / "gold" / "bangkok_districts.geojson"
+DISTRICT_POPULATION_PATH = ROOT_DIR / "exports" / "gold_district_population_summary.csv"
+MAP_LAYERS = ["CO2 proxy", "Land price", "Population density"]
 
 ZONE_LABELS = {
     "phranakhon": "Phra Nakhon",
     "thon": "Thonburi",
 }
 ZONE_COLORS = {
-    "Phra Nakhon": "#d62728",
-    "Thonburi": "#1f77b4",
+    # Categorical slots 1-2, validated for CVD separation (scripts/validate_palette.js).
+    "Phra Nakhon": "#257de0",  # = CI_BLUE
+    "Thonburi": "#f47230",     # = CI_ORANGE
 }
 MAP_STYLES = {
     "Dark": pdk.map_styles.CARTO_DARK,
@@ -48,9 +50,17 @@ GOLD_STATIC_COLUMNS = [
     "land_price_thb_per_sqwah",
     "land_price_tier",
     "land_price_max_500m",
+    "subdistrict_pop_total",
     "district_pop_total",
     "district_pop_density_per_km2",
 ]
+# Measures the sidebar "Compare" picker can put on each axis: label -> (column, unit, number format).
+COMPARE_METRICS = {
+    "CO2 proxy": ("avg_co2_g_per_km", "g/km per image", ",.0f"),
+    "Land price": ("land_price_thb_per_sqwah", "THB/sq.wah", ",.0f"),
+    # Density rather than head count, so large and small districts compare fairly.
+    "Population density": ("district_pop_density_per_km2", "people/km², district", ",.0f"),
+}
 
 
 st.set_page_config(
@@ -87,6 +97,49 @@ def load_district_boundaries() -> dict:
     if boundaries.get("type") != "FeatureCollection" or not boundaries.get("features"):
         raise ValueError("Bangkok district boundaries must be a non-empty GeoJSON FeatureCollection")
     return boundaries
+
+
+def _ring_area_km2(ring: list) -> float:
+    """Planar area of a lon/lat ring (equirectangular at Bangkok's latitude; ~1-2% error)."""
+    lat0 = np.radians(13.75)
+    earth_km = 6371.0088
+    xs = [np.radians(lon) * earth_km * np.cos(lat0) for lon, _ in ring]
+    ys = [np.radians(lat) * earth_km for _, lat in ring]
+    return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
+
+
+def _geometry_area_km2(geometry: dict) -> float:
+    polygons = geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
+    return sum(
+        _ring_area_km2(polygon[0]) - sum(_ring_area_km2(hole) for hole in polygon[1:])
+        for polygon in polygons
+    )
+
+
+@st.cache_data(show_spinner=False)
+def load_district_population() -> dict[str, dict[str, float]]:
+    """district_id -> population and density for all 50 districts.
+
+    The Gold table only has an official area for districts with cameras, so the
+    area of the others is measured from the district boundary polygon.
+    """
+    if not DISTRICT_POPULATION_PATH.exists():
+        return {}
+    population = pd.read_csv(DISTRICT_POPULATION_PATH, encoding="utf-8-sig", dtype={"rcode": str})
+    areas = {
+        str(feature["properties"].get("district_id")): _geometry_area_km2(feature["geometry"])
+        for feature in load_district_boundaries()["features"]
+    }
+    result = {}
+    for row in population.itertuples(index=False):
+        area = row.district_area_km2 if pd.notna(row.district_area_km2) else areas.get(row.rcode)
+        if not area:
+            continue
+        result[row.rcode] = {
+            "population": float(row.district_pop_total),
+            "density": float(row.district_pop_total) / float(area),
+        }
+    return result
 
 
 @st.cache_data(show_spinner=False)
@@ -294,6 +347,7 @@ def build_camera_metrics(
     )
     metrics["location"] = metrics["location_en"].fillna("") if "location_en" in metrics else ""
     metrics["district_en"] = metrics["district_en"].fillna("Unknown")
+    metrics["avg_heavy_vehicles"] = metrics["avg_buses"] + metrics["avg_trucks"]
     return metrics, selected_events
 
 
@@ -387,7 +441,11 @@ def _district_geojson(
             ),
         )
     )
-    if district_shading == "Land price":
+    population = load_district_population()
+    if district_shading == "Population density":
+        metric_column = "district_avg_co2_proxy"  # unused for colour; population is coloured per feature below
+        low_color, high_color = (237, 231, 250), (74, 38, 148)
+    elif district_shading == "Land price":
         metric_column = "district_avg_land_price"
         low_color, high_color = (232, 242, 235), (77, 132, 99)
     else:
@@ -416,6 +474,18 @@ def _district_geojson(
         properties = dict(feature.get("properties", {}))
         properties["district_en"] = properties.get("district_en", "")
         district = summaries.get(_district_key(properties["district_en"]))
+        district_population = population.get(str(properties.get("district_id")))
+        if district_shading == "Population density":
+            fill = (
+                _rgb_gradient(
+                    pd.Series([district_population["density"]]), low_color, high_color,
+                    alpha=175, value_range=value_range,
+                )[0]
+                if district_population
+                else [255, 255, 255, 0]
+            )
+        else:
+            fill = district["fill_color"] if district else [255, 255, 255, 0]
         properties.update(
             {
                 "feature_type": "District",
@@ -433,7 +503,10 @@ def _district_geojson(
                     if district
                     else "Not available"
                 ),
-                "fill_color": district["fill_color"] if district else [255, 255, 255, 0],
+                "fill_color": fill,
+                "district_pop_density": (
+                    _format_metric(district_population["density"], 0) if district_population else "Not available"
+                ),
                 "tooltip_details": (
                     "Hover a camera dot for individual camera metrics."
                     if district
@@ -487,6 +560,9 @@ def render_map(
     )
     plot_data["district_avg_land_price"] = plot_data["district_key"].map(district_prices)
     plot_data["district_avg_co2_proxy"] = plot_data["district_key"].map(district_co2)
+    plot_data["district_pop_density"] = plot_data["district_pop_density_per_km2"].map(
+        lambda value: _format_metric(value, 0)
+    )
     plot_data["camera_color"] = [[55, 65, 81, 240]] * len(plot_data)
     plot_data["camera_radius"] = 45
     plot_data["feature_type"] = "Camera"
@@ -611,6 +687,7 @@ def render_map(
             "Cameras in district: {camera_count}<br/>"
             "District CO2 proxy (avg/camera): {district_avg_co2_proxy} g/km<br/>"
             "District average land price: THB {district_avg_land_price}/sq.wah<br/>"
+            "Population density: {district_pop_density} people/km²<br/>"
             "{tooltip_details}"
         ),
         "style": {"backgroundColor": "#18212f", "color": "white"},
@@ -625,6 +702,8 @@ def render_map(
         ),
         map_style=MAP_STYLES[map_style],
         tooltip=tooltip,
+        # Page scroll should scroll the page; zoom with the +/- buttons or drag to pan.
+        views=[pdk.View(type="MapView", controller={"scrollZoom": False, "dragPan": True})],
     )
     st.pydeck_chart(
         deck,
@@ -643,413 +722,651 @@ def render_map_legend(
 ) -> None:
     items = []
     if show_districts:
-        if district_shading == "Land price":
-            items.append(
-                "District fill: pale-to-dark green shows lower-to-higher average land price."
-            )
+        if district_shading == "Population density":
+            items.append("District fill: darker purple = more people per km² (all 50 districts)")
+        elif district_shading == "Land price":
+            items.append("District fill: darker green = higher land price")
         else:
-            items.append(
-                "District fill: pale yellow-to-dark red shows lower-to-higher average CO2 proxy per camera."
-            )
-        items.append(
-            "District boundaries: thin lines show all 50 districts, including those without selected cameras."
-        )
+            items.append("District fill: darker red = higher CO2 proxy")
     if show_carbon:
-        if carbon_overlay == "Heatmap":
-            items.append(
-                "CO2 layer: yellow-to-red intensity shows CO2 proxy density around sampled cameras."
-            )
-        else:
-            items.append(
-                "CO2 layer: circle size and yellow-to-red color show per-image CO2 proxy at camera locations."
-            )
-    if show_camera:
-        items.append("Camera dots: dark gray points show selected camera locations.")
-
-    if items:
-        st.markdown("**Legend**\n\n" + "\n".join(f"- {item}" for item in items))
-    if show_carbon and carbon_overlay == "Heatmap":
-        st.caption(
-            "The heatmap reflects CO2 proxy density around selected cameras from the "
-            "22-camera sample. Nearby cameras naturally overlap; this is not "
-            "city-wide interpolation."
+        items.append(
+            "CO2 heatmap around cameras" if carbon_overlay == "Heatmap"
+            else "Circle size = CO2 proxy at each camera"
         )
-    elif show_carbon:
-        st.caption(
-            "Proportional circles show per-image CO2 proxy around selected cameras "
-            "from the 22-camera sample, not city-wide interpolation."
+    if show_camera:
+        items.append("Gray dots = cameras")
+    if items:
+        st.caption(" · ".join(items) + ". Based on 22 sampled cameras, not a city-wide estimate.")
+
+
+def _finding_tile(column, label: str, value: str, note: str) -> None:
+    with column:
+        with st.container(border=True):
+            st.caption(label)
+            st.markdown(f"### {value}")
+            st.caption(note)
+
+
+def render_key_findings(
+    camera_data: pd.DataFrame, factors: dict[str, float], x_label: str, y_label: str
+) -> None:
+    """Four plain-language takeaways, each backed by a chart further down."""
+    zone = summarize_groups(camera_data, ["zone_label"]).set_index("zone_label")
+    tiles = st.columns(4)
+
+    if {"Phra Nakhon", "Thonburi"} <= set(zone.index):
+        ratio = zone.loc["Thonburi", "avg_co2_per_image"] / zone.loc["Phra Nakhon", "avg_co2_per_image"]
+        _finding_tile(
+            tiles[0], "Thonburi vs Phra Nakhon", f"{ratio:.1f}× CO2",
+            f"{zone.loc['Thonburi', 'avg_co2_per_image']:,.0f} vs "
+            f"{zone.loc['Phra Nakhon', 'avg_co2_per_image']:,.0f} g/km per image",
+        )
+    else:
+        only = zone.index[0]
+        _finding_tile(tiles[0], only, f"{zone.loc[only, 'avg_co2_per_image']:,.0f} g/km", "CO2 proxy per image")
+
+    top = camera_data.nlargest(1, "avg_co2_g_per_km").iloc[0]
+    _finding_tile(
+        tiles[1], "Biggest hotspot", f"Camera {top['camera_id']}",
+        f"{top['district_en']} · {top['avg_co2_g_per_km']:,.0f} g/km",
+    )
+
+    counts = {v: camera_data[VEHICLE_COLUMNS["buses" if v == "bus" else f"{v}s"][0]].mean() for v in VEHICLE_TYPES}
+    co2 = {v: counts[v] * factors.get(v, 0) for v in VEHICLE_TYPES}
+    heavy_count = (counts["bus"] + counts["truck"]) / sum(counts.values())
+    heavy_co2 = (co2["bus"] + co2["truck"]) / sum(co2.values())
+    _finding_tile(
+        tiles[2], "Buses + trucks", f"{heavy_co2:.0%} of CO2",
+        f"from only {heavy_count:.0%} of vehicles seen",
+    )
+
+    x = camera_data[COMPARE_METRICS[x_label][0]].to_numpy(dtype=float)
+    y = camera_data[COMPARE_METRICS[y_label][0]].to_numpy(dtype=float)
+    if len(camera_data) >= 3 and np.ptp(x) > 0 and np.ptp(y) > 0:
+        r = float(np.corrcoef(x, y)[0, 1])
+        _finding_tile(
+            tiles[3], f"{x_label} vs {y_label}", f"r = {r:.2f}",
+            "no clear link" if abs(r) < 0.1
+            else f"higher {_lower_label(x_label)} → {'lower' if r < 0 else 'higher'} {_lower_label(y_label)}",
         )
 
 
 def render_zone_kpis(camera_data: pd.DataFrame) -> pd.DataFrame:
+    """Compact side-by-side table: one row per measure, one column per side."""
     zone_summary = summarize_groups(camera_data, ["zone_label"])
     if zone_summary.empty:
         st.info("No data matches the selected filters.")
         return zone_summary
-
-    comparison = zone_summary.set_index("zone_label")
-    columns = st.columns(max(1, len(zone_summary)))
-    for column, (_, row) in zip(columns, zone_summary.iterrows()):
-        with column:
-            with st.container(border=True):
-                st.subheader(row["zone_label"])
-                other_zones = comparison.drop(index=row["zone_label"], errors="ignore")
-                other = other_zones.iloc[0] if not other_zones.empty else None
-
-                def delta(metric: str) -> str | None:
-                    if other is None or pd.isna(other[metric]) or other[metric] == 0:
-                        return None
-                    change = (row[metric] / other[metric] - 1) * 100
-                    return f"{change:+.1f}% vs other side"
-
-                metric_columns = st.columns(2)
-                metric_columns[0].metric(
-                    "Average land price (THB/sq.wah)",
-                    f"{row['avg_land_price']:,.0f}",
-                    delta=delta("avg_land_price"),
-                    delta_color="off",
-                )
-                metric_columns[1].metric(
-                    "CO2 proxy/image (g/km)",
-                    f"{row['avg_co2_per_image']:,.2f}",
-                    delta=delta("avg_co2_per_image"),
-                    delta_color="off",
-                )
-
-                metric_columns = st.columns(2)
-                metric_columns[0].metric(
-                    "Vehicles/image",
-                    f"{row['avg_vehicles_per_image']:,.2f}",
-                    delta=delta("avg_vehicles_per_image"),
-                    delta_color="off",
-                )
-                metric_columns[1].metric(
-                    "Vehicles/camera (avg)",
-                    f"{row['avg_vehicles_per_camera']:,.2f}",
-                    delta=delta("avg_vehicles_per_camera"),
-                    delta_color="off",
-                )
-
-                metric_columns = st.columns(2)
-                metric_columns[0].metric(
-                    "CO2 proxy/camera (g/km)",
-                    f"{row['avg_co2_per_camera']:,.2f}",
-                    delta=delta("avg_co2_per_camera"),
-                    delta_color="off",
-                )
-                metric_columns[1].metric(
-                    "Vehicle detections (total)",
-                    f"{int(row['total_vehicles']):,}",
-                )
-                metric_columns = st.columns(2)
-                metric_columns[0].metric(
-                    "Accumulated proxy index (M)",
-                    f"{row['carbon_proxy_sum'] / 1_000_000:,.2f}",
-                )
-                metric_columns[1].metric("Cameras", f"{int(row['camera_count']):,}")
+    zone = zone_summary.set_index("zone_label")
+    sides = [side for side in ZONE_LABELS.values() if side in zone.index]
+    rows = [
+        ("Cameras", "camera_count", "{:,.0f}"),
+        ("Average land price (THB/sq.wah)", "avg_land_price", "{:,.0f}"),
+        ("Vehicles per image", "avg_vehicles_per_image", "{:,.1f}"),
+        ("CO2 proxy per image (g/km)", "avg_co2_per_image", "{:,.0f}"),
+    ]
+    header = "".join(
+        f'<th><span class="dot" style="background:{ZONE_COLORS[side]}"></span>{side}</th>' for side in sides
+    )
+    if len(sides) == 2:
+        header += "<th>Thonburi vs Phra Nakhon</th>"
+    body = ""
+    for label, column, fmt in rows:
+        cells = "".join(f"<td>{fmt.format(zone.loc[side, column])}</td>" for side in sides)
+        if len(sides) == 2:
+            base = zone.loc["Phra Nakhon", column]
+            change = (zone.loc["Thonburi", column] / base - 1) if base else np.nan
+            cells += f"<td class='muted'>{change:+.0%}</td>" if column != "camera_count" else "<td class='muted'>–</td>"
+        body += f"<tr><td class='label'>{label}</td>{cells}</tr>"
+    st.markdown(
+        f"""
+        <style>
+        .side-table {{ width: 100%; border-collapse: collapse; font-size: 0.95rem; }}
+        .side-table th, .side-table td {{ padding: 0.55rem 0.75rem; text-align: right;
+            border-bottom: 1px solid #E2E8F0; color: #0F172A; }}
+        .side-table th {{ font-weight: 600; }}
+        .side-table td.label, .side-table th:first-child {{ text-align: left; color: #64748B; }}
+        .side-table td.muted {{ color: #64748B; }}
+        .side-table .dot {{ display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+            margin-right: 6px; vertical-align: middle; }}
+        </style>
+        <table class="side-table"><thead><tr><th></th>{header}</tr></thead><tbody>{body}</tbody></table>
+        """,
+        unsafe_allow_html=True,
+    )
     return zone_summary
 
 
-def render_vehicle_summary(camera_data: pd.DataFrame) -> None:
-    st.subheader("Vehicle counts and composition")
-    view = st.radio(
-        "View",
-        ["Average per camera", "Vehicle-type share"],
-        horizontal=True,
-        key="vehicle_view",
-    )
-    zone_values = (
-        camera_data.groupby("zone_label")[[column for column, _ in VEHICLE_COLUMNS.values()]]
-        .mean()
-        .reset_index()
-    )
-    metric_labels = {column: label for column, label in VEHICLE_COLUMNS.values()}
+# ---------------------------------------------------------------------------
+# Chart styling
+# Encoding follows channel effectiveness (Munzner): every quantity sits on a
+# position/length scale that shares a baseline; color hue is spent only on the
+# categorical "side" identity (2 validated hues), never on magnitude.
+# ---------------------------------------------------------------------------
+# ---- Dashboard CI (one palette for every chart; the map keeps its own scales) ----
+# Neutrals follow the Streamlit theme in dashboard/.streamlit/config.toml (slate text on light surface).
+TEXT_PRIMARY = "#0F172A"      # slate-900, theme textColor
+TEXT_SECONDARY = "#64748B"    # slate-500
+GRID_COLOR = "#E2E8F0"        # slate-200 hairlines
+MUTED_MARK = "#CBD5E1"        # slate-300, de-emphasised marks
+# Dashboard CI = one blue/orange pair (validated for colour-blind separation).
+# Charts split by side use it as Phra Nakhon (blue) / Thonburi (orange); charts that pool both
+# sides use blue for the base measure and orange for CO2, the measure the story is about.
+CI_BLUE = "#257de0"
+CI_ORANGE = "#f47230"
+EMPHASIS_MARK = CI_ORANGE
+VEHICLE_TYPES = ["car", "motorcycle", "bus", "truck"]
+VEHICLE_LABELS = {
+    "car": "Cars",
+    "motorcycle": "Motorcycles",
+    "bus": "Buses",
+    "truck": "Trucks",
+}
+TIER_ORDER = [
+    "Low (<45k)",
+    "Medium (45k-80k)",
+    "High (80k-150k)",
+    "Prime CBD (>=150k)",
+]
 
-    if view == "Vehicle-type share":
-        vehicle_types = list(metric_labels.values())
-        colors = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759"]
-        zones = zone_values.to_dict("records")
-        fig = make_subplots(
-            rows=1,
-            cols=len(zones),
-            specs=[[{"type": "domain"} for _ in zones]],
-            subplot_titles=zone_values["zone_label"].tolist(),
-            horizontal_spacing=0.12,
-        )
-        for index, row in enumerate(zones, start=1):
-            values = [
-                0 if pd.isna(row[column]) else row[column]
-                for column, _ in VEHICLE_COLUMNS.values()
-            ]
-            total = sum(values)
-            labels = [
-                f"{value / total:.1%}" if total and value / total >= 0.05 else ""
-                for value in values
-            ]
-            fig.add_trace(
-                go.Pie(
-                    labels=vehicle_types,
-                    values=values,
-                    name=row["zone_label"],
-                    marker_colors=colors,
-                    text=labels,
-                    textinfo="text",
-                    textposition="inside",
-                    insidetextorientation="horizontal",
-                    sort=False,
-                    showlegend=index == 1,
-                    hovertemplate=(
-                        "<b>%{label}</b><br>"
-                        "Average per camera: %{value:,.2f}<br>"
-                        "Share: %{percent}<extra>%{fullData.name}</extra>"
-                    ),
-                ),
-                row=1,
-                col=index,
-            )
-        fig.update_layout(
-            title="Vehicle-type share by side",
-            legend_title="Vehicle type",
-            margin=dict(l=10, r=10, t=70, b=10),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-        return
 
-    long = zone_values.melt(
-        id_vars="zone_label",
-        var_name="vehicle_metric",
-        value_name="value",
-    )
-    long["Vehicle type"] = long["vehicle_metric"].map(metric_labels)
-
-    y_title = "Average vehicles per camera/image"
-    long["bar_label"] = np.where(
-        long["value"] >= 0.5,
-        long["value"].map(lambda value: f"{value:.1f}"),
-        "",
-    )
-
-    fig = px.bar(
-        long,
-        x="zone_label",
-        y="value",
-        color="Vehicle type",
-        barmode="stack",
-        text="bar_label",
-        hover_data={"value": ":,.2f"},
-        color_discrete_sequence=["#4e79a7", "#f28e2b", "#59a14f", "#e15759"],
-        labels={"zone_label": "Side", "value": y_title},
-        title="Vehicle detections from camera images",
-    )
-    fig.update_traces(
-        width=0.42,
-        textposition="inside",
-        insidetextanchor="middle",
-    )
+def _style_figure(fig: go.Figure, height: int, legend: bool = True) -> go.Figure:
     fig.update_layout(
-        yaxis_title=y_title,
-        xaxis_title="",
-        legend_title="",
-        bargap=0.38,
-        margin=dict(l=10, r=10, t=55, b=10),
+        template="plotly_white",
+        height=height,
+        font=dict(color=TEXT_SECONDARY, size=13),
+        title=None,
+        margin=dict(l=8, r=24, t=16 if not legend else 44, b=8),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        showlegend=legend,
+        legend=dict(
+            orientation="h",
+            x=0,
+            xanchor="left",
+            y=1.02,
+            yanchor="bottom",
+            title=None,
+            font=dict(color=TEXT_PRIMARY),
+        ),
+        hoverlabel=dict(bgcolor="white", font=dict(color=TEXT_PRIMARY), bordercolor=GRID_COLOR),
     )
+    axis_style = dict(
+        gridcolor=GRID_COLOR,
+        gridwidth=1,
+        zeroline=False,
+        linecolor=GRID_COLOR,
+        tickfont=dict(color=TEXT_SECONDARY),
+        title_font=dict(color=TEXT_SECONDARY),
+    )
+    fig.update_xaxes(**axis_style)
+    fig.update_yaxes(**axis_style)
+    return fig
+
+
+def _chart_heading(title: str, subtitle: str) -> None:
+    """Insight-first heading: the title states the finding, the subtitle says what is plotted."""
+    st.markdown(f"#### {title}")
+    st.caption(subtitle)
+
+
+def _emission_factors(camera: pd.DataFrame) -> dict[str, float]:
+    """g CO2/km per vehicle, recovered from the Gold per-type columns (silver.vehicle_emission_factors)."""
+    factors = {}
+    for vehicle in VEHICLE_TYPES:
+        count_column = f"avg_{vehicle}s" if vehicle != "bus" else "avg_buses"
+        co2_column = f"co2_{vehicle}_g_per_km"
+        if co2_column not in camera.columns or camera[count_column].sum() == 0:
+            continue
+        factors[vehicle] = float(camera[co2_column].sum() / camera[count_column].sum())
+    return factors
+
+
+# ---------------------------------------------------------------------------
+# Charts
+# ---------------------------------------------------------------------------
+def _hex_to_rgba(hex_color: str, alpha: float) -> str:
+    hex_color = hex_color.lstrip("#")
+    red, green, blue = (int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({red},{green},{blue},{alpha})"
+
+
+def render_hourly_profile(hourly: pd.DataFrame, zones: list[str], selected_hours: list[int]) -> None:
+    data = hourly.loc[hourly["hour"].isin(selected_hours)].copy()
+    data["zone_label"] = data["zone_side"].map(ZONE_LABELS).fillna(data["zone_side"].str.title())
+    data = data.loc[data["zone_label"].isin(zones)]
+    if data.empty:
+        st.info("No hourly data for this selection.")
+        return
+    data["weighted"] = data["avg_co2_g_per_km"] * data["frame_count"]
+    profile = data.groupby(["zone_label", "hour"], as_index=False).agg(
+        weighted=("weighted", "sum"), frames=("frame_count", "sum")
+    )
+    profile["co2"] = profile["weighted"] / profile["frames"].replace(0, np.nan)
+    wide = profile.pivot(index="hour", columns="zone_label", values="co2").sort_index()
+    both = {"Phra Nakhon", "Thonburi"} <= set(wide.columns)
+
+    # Focal point: the hour where the gap between the two sides is widest.
+    if both:
+        gap = (wide["Thonburi"] - wide["Phra Nakhon"]).dropna()
+        focus_hour = int(gap.idxmax())
+        focus_ratio = wide.loc[focus_hour, "Thonburi"] / wide.loc[focus_hour, "Phra Nakhon"]
+        ratio = wide["Thonburi"].mean() / wide["Phra Nakhon"].mean()
+        title = f"Thonburi stays about {ratio:.1f}× higher than Phra Nakhon all day"
+        subtitle = (
+            "Average CO2 proxy per image (g/km) by hour. Shaded area = the gap between the two sides. "
+            "The drop after 18:00 may partly reflect weaker detection in low light."
+        )
+    else:
+        focus_hour = int(wide.max(axis=1).idxmax())
+        title = "CO2 proxy through the day"
+        subtitle = "Average CO2 proxy per image (g/km) by hour."
+    _chart_heading(title, subtitle)
+
+    fig = go.Figure()
+    ordered = [zone for zone in ("Phra Nakhon", "Thonburi") if zone in wide.columns]
+    for index, zone in enumerate(ordered):
+        series = wide[zone].dropna()
+        fig.add_trace(
+            go.Scatter(
+                x=series.index,
+                y=series.values,
+                name=zone,
+                mode="lines",
+                line=dict(color=ZONE_COLORS[zone], width=2.5),
+                fill="tonexty" if both and index == 1 else None,
+                fillcolor=_hex_to_rgba(ZONE_COLORS["Thonburi"], 0.12),
+                hovertemplate=f"<b>{zone}</b> · %{{x:02d}}:00<br>%{{y:,.0f}} g/km<extra></extra>",
+            )
+        )
+        fig.add_annotation(
+            x=series.index[-1], y=series.values[-1], text=zone, showarrow=False,
+            xanchor="left", xshift=8, yshift=9 if zone == "Thonburi" else -9,
+            font=dict(color=TEXT_PRIMARY, size=12),
+        )
+
+    # Emphasise only the focus hour: dots + one callout, everything else stays quiet.
+    focus_values = wide.loc[focus_hour, ordered]
+    for zone in ordered:
+        fig.add_trace(
+            go.Scatter(
+                x=[focus_hour], y=[focus_values[zone]], mode="markers", showlegend=False,
+                marker=dict(size=11, color=ZONE_COLORS[zone], line=dict(color="white", width=2)),
+                hoverinfo="skip",
+            )
+        )
+    if both:
+        fig.add_annotation(
+            x=focus_hour, y=focus_values["Thonburi"],
+            text=(
+                f"<b>Widest gap at {focus_hour:02d}:00</b><br>"
+                f"{focus_values['Thonburi']:,.0f} vs {focus_values['Phra Nakhon']:,.0f} g/km "
+                f"({focus_ratio:.1f}×)"
+            ),
+            showarrow=True, arrowhead=0, arrowwidth=1, arrowcolor=TEXT_SECONDARY,
+            ax=0, ay=-48, align="center", font=dict(color=TEXT_PRIMARY, size=12),
+            bgcolor="white",
+        )
+
+    hours = sorted(wide.index)
+    fig.update_xaxes(
+        tickmode="array", tickvals=hours, ticktext=[f"{hour:02d}" for hour in hours],
+        title="Hour of day", range=[min(hours) - 0.4, max(hours) + 1.8], showgrid=False,
+    )
+    y_max = float(np.nanmax(wide.values))
+    fig.update_yaxes(title="CO2 proxy (g/km)", tickformat=",", range=[0, y_max * 1.3], nticks=5)
+    _style_figure(fig, height=380, legend=False)
+    fig.update_layout(hovermode="x unified")
+    st.plotly_chart(fig, use_container_width=True)
+
+
+VEHICLE_SHARE_COLOR = CI_BLUE   # share of vehicles seen
+CO2_SHARE_COLOR = CI_ORANGE     # share of CO2 (the measure the story is about)
+
+
+def render_vehicle_contribution(camera_data: pd.DataFrame, factors: dict[str, float]) -> None:
+    rows = []
+    for vehicle in VEHICLE_TYPES:
+        count_column = VEHICLE_COLUMNS["buses" if vehicle == "bus" else f"{vehicle}s"][0]
+        count = camera_data[count_column].mean()
+        rows.append(
+            {
+                "vehicle": VEHICLE_LABELS[vehicle],
+                "count": count,
+                "factor": factors.get(vehicle, np.nan),
+                "co2": count * factors.get(vehicle, np.nan),
+            }
+        )
+    shares = pd.DataFrame(rows)
+    shares["count_share"] = shares["count"] / shares["count"].sum()
+    shares["co2_share"] = shares["co2"] / shares["co2"].sum()
+    shares = shares.sort_values("count_share", ascending=True)  # most common vehicle on top
+
+    heavy = shares.loc[shares["vehicle"].isin(["Buses", "Trucks"])]
+    car_factor = shares.loc[shares["vehicle"] == "Cars", "factor"].iloc[0]
+    truck_factor = shares.loc[shares["vehicle"] == "Trucks", "factor"].iloc[0]
+    _chart_heading(
+        f"Trucks and buses are only {heavy['count_share'].sum():.0%} of vehicles "
+        f"but make {heavy['co2_share'].sum():.0%} of the CO2",
+        f"For each vehicle type: its share of vehicles seen vs its share of CO2. "
+        f"One truck emits about {truck_factor / car_factor:.0f}× a car per km "
+        f"({truck_factor:,.0f} vs {car_factor:,.0f} g/km).",
+    )
+
+    fig = go.Figure()
+    # Horizontal grouped bars draw the first trace at the bottom of each group,
+    # so CO2 goes first to keep "vehicles seen" on top.
+    for column, name, color in (
+        ("co2_share", "% of CO2 emitted", CO2_SHARE_COLOR),
+        ("count_share", "% of vehicles seen", VEHICLE_SHARE_COLOR),
+    ):
+        fig.add_trace(
+            go.Bar(
+                y=shares["vehicle"], x=shares[column], name=name, orientation="h",
+                marker=dict(color=color, cornerradius=4),
+                text=shares[column].map(lambda value: f"{value:.0%}"),
+                textposition="outside", textfont=dict(color=TEXT_PRIMARY, size=13), cliponaxis=False,
+                customdata=np.stack([shares["count"], shares["factor"]], axis=-1),
+                hovertemplate=(
+                    f"<b>%{{y}}</b><br>{name}: %{{x:.1%}}"
+                    "<br>Avg per image: %{customdata[0]:.2f} vehicles"
+                    "<br>Emission factor: %{customdata[1]:,.0f} g/km<extra></extra>"
+                ),
+            )
+        )
+    fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.1)
+    fig.update_xaxes(range=[0, 0.9], tickformat=".0%", showgrid=True, title=None, nticks=5)
+    fig.update_yaxes(showgrid=False, title=None, tickfont=dict(size=13, color=TEXT_PRIMARY))
+    _style_figure(fig, height=340)
+    fig.update_layout(legend=dict(traceorder="reversed"))
     st.plotly_chart(fig, use_container_width=True)
 
 
 def render_land_tier_comparison(camera_data: pd.DataFrame) -> None:
-    st.subheader("Traffic and CO2 proxy by land-price tier")
     valid = camera_data.dropna(subset=["land_price_tier"]).copy()
     if valid.empty:
         st.info("No land-price tiers are available for this selection.")
         return
+    tiers = valid.groupby("land_price_tier", as_index=False).agg(
+        cameras=("camera_id", "nunique"), co2=("avg_co2_g_per_km", "mean")
+    )
+    tiers["order"] = tiers["land_price_tier"].map({tier: i for i, tier in enumerate(TIER_ORDER)})
+    tiers = tiers.sort_values("order")  # cheapest -> most expensive, left to right
+    focus_tier = tiers.loc[tiers["co2"].idxmax(), "land_price_tier"]
 
-    tier_order = [
-        "Low (<45k)",
-        "Medium (45k-80k)",
-        "High (80k-150k)",
-        "Prime CBD (>=150k)",
+    low = tiers.loc[tiers["land_price_tier"] == TIER_ORDER[0], "co2"]
+    prime = tiers.loc[tiers["land_price_tier"] == TIER_ORDER[-1], "co2"]
+    if not low.empty and not prime.empty and prime.iloc[0] > 0:
+        title = f"CO2 falls as land gets pricier: cheapest land emits {low.iloc[0] / prime.iloc[0]:.1f}× the Prime CBD"
+    else:
+        title = "CO2 proxy falls as land gets more expensive"
+    _chart_heading(
+        title,
+        "Average CO2 proxy per camera (g/km) by land-price tier, cheapest to most expensive. "
+        "n = cameras in each tier.",
+    )
+
+    line_color = CI_ORANGE
+    tick_text = [
+        f"{tier.split(' (')[0]}<br><span style='font-size:11px'>{tier[tier.find('('):]} · n={n}</span>"
+        for tier, n in zip(tiers["land_price_tier"], tiers["cameras"])
     ]
-    valid["land_price_tier"] = pd.Categorical(
-        valid["land_price_tier"],
-        categories=tier_order,
-        ordered=True,
-    )
-    tier_summary = (
-        valid.groupby(["land_price_tier", "zone_label"], observed=True, as_index=False)
-        .agg(
-            cameras=("camera_id", "nunique"),
-            avg_vehicles_per_camera=("avg_total_vehicles", "mean"),
-            avg_co2_per_camera=("avg_co2_g_per_km", "mean"),
+    fig = go.Figure(
+        go.Scatter(
+            x=tiers["land_price_tier"], y=tiers["co2"], mode="lines+markers+text",
+            line=dict(color=line_color, width=3),
+            fill="tozeroy", fillcolor=_hex_to_rgba(line_color, 0.08),
+            marker=dict(
+                size=[14 if t == focus_tier else 10 for t in tiers["land_price_tier"]],
+                color=line_color, line=dict(color="white", width=2),
+            ),
+            text=[f"<b>{v:,.0f}</b>" if t == focus_tier else f"{v:,.0f}"
+                  for v, t in zip(tiers["co2"], tiers["land_price_tier"])],
+            textposition="top center", textfont=dict(color=TEXT_PRIMARY, size=13),
+            customdata=tiers["cameras"], cliponaxis=False,
+            hovertemplate="<b>%{x}</b><br>CO2 proxy: %{y:,.0f} g/km<br>Cameras: %{customdata}<extra></extra>",
         )
     )
-    tier_summary["camera_label"] = tier_summary["cameras"].map(
-        lambda count: f"n={int(count)}"
+    fig.update_xaxes(
+        title=None, showgrid=False, tickmode="array", tickvals=tiers["land_price_tier"], ticktext=tick_text,
+        range=[-0.4, len(tiers) - 0.6],  # breathing room so end points and labels aren't clipped
     )
-    vehicle_chart, carbon_chart = st.columns(2)
-    with vehicle_chart:
-        fig_vehicles = px.bar(
-            tier_summary,
-            x="land_price_tier",
-            y="avg_vehicles_per_camera",
-            color="zone_label",
-            barmode="group",
-            color_discrete_map=ZONE_COLORS,
-            hover_data={"cameras": True},
-            text="camera_label",
-            labels={
-                "land_price_tier": "Land-price tier",
-                "avg_vehicles_per_camera": "Average vehicles/camera (per image)",
-                "zone_label": "Side",
-            },
-            title="Average vehicles per camera",
-        )
-        fig_vehicles.update_traces(textposition="outside", cliponaxis=False, width=0.36)
-        fig_vehicles.update_layout(margin=dict(t=55, b=45))
-        st.plotly_chart(fig_vehicles, use_container_width=True)
-    with carbon_chart:
-        fig_carbon = px.bar(
-            tier_summary,
-            x="land_price_tier",
-            y="avg_co2_per_camera",
-            color="zone_label",
-            barmode="group",
-            color_discrete_map=ZONE_COLORS,
-            hover_data={"cameras": True},
-            text="camera_label",
-            labels={
-                "land_price_tier": "Land-price tier",
-                "avg_co2_per_camera": "CO2 proxy (g/km)",
-                "zone_label": "Side",
-            },
-            title="Average CO2 proxy per camera",
-        )
-        fig_carbon.update_traces(textposition="outside", cliponaxis=False, width=0.36)
-        fig_carbon.update_layout(showlegend=False, margin=dict(t=55, b=45))
-        st.plotly_chart(fig_carbon, use_container_width=True)
-    st.caption("Bar labels show the number of cameras in each side/tier group.")
-
-
-def render_relationships(camera_data: pd.DataFrame) -> None:
-    st.subheader("Land price and CO2 proxy")
-    valid = camera_data.dropna(
-        subset=["land_price_thb_per_sqwah", "avg_co2_g_per_km"]
-    ).copy()
-    if valid.empty:
-        st.info("Land-price or CO2 proxy values are unavailable for this selection.")
-        return
-
-    fig = px.scatter(
-        valid,
-        x="land_price_thb_per_sqwah",
-        y="avg_co2_g_per_km",
-        size="avg_total_vehicles",
-        color="zone_label",
-        color_discrete_map=ZONE_COLORS,
-        hover_name="camera_id",
-        hover_data={
-            "location": True,
-            "district_en": True,
-            "avg_total_vehicles": ":.2f",
-            "avg_co2_g_per_km": ":.2f",
-            "land_price_thb_per_sqwah": ":,.0f",
-            "zone_label": True,
-        },
-        size_max=28,
-        labels={
-            "land_price_thb_per_sqwah": "Land price (THB/sq.wah)",
-            "avg_co2_g_per_km": "Average CO2 proxy/image (g/km)",
-            "avg_total_vehicles": "Average vehicles/image",
-            "zone_label": "Side",
-        },
-        title="One point per camera: land price, CO2 proxy, and traffic",
-    )
-    x = valid["land_price_thb_per_sqwah"].to_numpy(dtype=float)
-    y = valid["avg_co2_g_per_km"].to_numpy(dtype=float)
-    correlation = np.nan
-    if len(valid) >= 2 and np.ptp(x) > 0 and np.ptp(y) > 0:
-        correlation = float(np.corrcoef(x, y)[0, 1])
-    if len(valid) >= 3 and np.ptp(x) > 0:
-        slope, intercept = np.polyfit(x, y, 1)
-        line_x = np.linspace(x.min(), x.max(), 100)
-        fig.add_trace(
-            go.Scatter(
-                x=line_x,
-                y=slope * line_x + intercept,
-                mode="lines",
-                name="OLS trend",
-                line=dict(color="#343a40", dash="dash"),
-            )
-        )
-    fig.update_layout(margin=dict(l=10, r=10, t=55, b=10))
+    fig.update_yaxes(title="CO2 proxy (g/km)", tickformat=",", range=[0, tiers["co2"].max() * 1.25], nticks=5)
+    _style_figure(fig, height=320, legend=False)
     st.plotly_chart(fig, use_container_width=True)
 
-    metric_columns = st.columns(3)
-    metric_columns[0].metric("Cameras in plot (n)", f"{len(valid):,}")
-    metric_columns[1].metric(
-        "Pearson r",
-        f"{correlation:.3f}" if np.isfinite(correlation) else "Unavailable",
-    )
-    metric_columns[2].metric(
-        "Cameras by side",
-        " · ".join(
-            f"{name} {count}"
-            for name, count in valid["zone_label"].value_counts().items()
-        ),
-    )
-    st.caption("Correlation is exploratory for the selected camera sample; it does not imply causation.")
 
-    st.subheader("Distributions by side")
-    carbon_plot, price_plot = st.columns(2)
-    with carbon_plot:
-        fig_carbon = px.box(
-            valid,
-            x="zone_label",
-            y="avg_co2_g_per_km",
-            color="zone_label",
-            color_discrete_map=ZONE_COLORS,
-            points="all",
-            custom_data=["camera_id", "district_en"],
-            labels={
-                "zone_label": "Side",
-                "avg_co2_g_per_km": "Average CO2 proxy/image (g/km)",
-            },
-            title="CO2 proxy per camera",
+def render_top_hotspots_by_side(camera_data: pd.DataFrame) -> None:
+    """Every camera on each side, ranked high to low, in two panels sharing one y scale."""
+    zones = [zone for zone in ZONE_LABELS.values() if zone in camera_data["zone_label"].unique()]
+    ranked = {
+        zone: camera_data.loc[camera_data["zone_label"] == zone]
+        .sort_values("avg_co2_g_per_km", ascending=False)
+        .reset_index(drop=True)
+        for zone in zones
+    }
+    medians = {zone: float(frame["avg_co2_g_per_km"].median()) for zone, frame in ranked.items()}
+
+    if {"Phra Nakhon", "Thonburi"} <= set(zones):
+        pn = ranked["Phra Nakhon"]["avg_co2_g_per_km"].to_numpy()
+        tb = ranked["Thonburi"]["avg_co2_g_per_km"].to_numpy()
+        common = min(len(pn), len(tb))
+        tb_wins = int((tb[:common] > pn[:common]).sum())
+        ratio = medians["Thonburi"] / medians["Phra Nakhon"]
+        if pn[0] > tb[0] and tb_wins == common - 1:
+            title = (
+                f"Phra Nakhon has the single biggest hotspot, but rank for rank Thonburi is higher "
+                f"everywhere else (median {ratio:.1f}×)"
+            )
+        else:
+            title = f"Thonburi's typical camera is {ratio:.1f}× Phra Nakhon's (median CO2 proxy)"
+        subtitle = (
+            f"Every camera on each side, ranked from highest to lowest CO2 proxy (g/km): "
+            f"{len(pn)} in Phra Nakhon, {len(tb)} in Thonburi. Both panels share one scale; "
+            "the dashed line is each side's median."
         )
-        fig_carbon.update_traces(
-            hoveron="points",
-            hovertemplate=(
-                "<b>%{customdata[0]}</b><br>District: %{customdata[1]}<br>"
-                "CO2 proxy: %{y:,.2f} g/km<extra></extra>"
+    else:
+        title = f"All {len(ranked[zones[0]])} cameras in {zones[0]}, ranked"
+        subtitle = "Cameras ranked by CO2 proxy per image (g/km). The dashed line is the median."
+    _chart_heading(title, subtitle)
+
+    counts = [len(ranked[zone]) for zone in zones]
+    fig = make_subplots(
+        rows=1, cols=len(zones), shared_yaxes=True, horizontal_spacing=0.05,
+        column_widths=counts, subplot_titles=[f"<b>{zone}</b>" for zone in zones],
+    )
+    for col, zone in enumerate(zones, start=1):
+        frame = ranked[zone]
+        tick_text = [
+            f"<b>#{rank + 1}</b><br>{camera}" for rank, camera in enumerate(frame["camera_id"])
+        ]
+        fig.add_trace(
+            go.Bar(
+                x=tick_text, y=frame["avg_co2_g_per_km"], name=zone, showlegend=False,
+                marker=dict(color=ZONE_COLORS[zone], cornerradius=4),
+                text=[f"{value:,.0f}" for value in frame["avg_co2_g_per_km"]],
+                textposition="outside", textfont=dict(color=TEXT_PRIMARY, size=11), cliponaxis=False,
+                customdata=np.stack(
+                    [frame["camera_id"], frame["location"], frame["avg_total_vehicles"], frame["district_en"]],
+                    axis=-1,
+                ),
+                hovertemplate=(
+                    f"<b>{zone}</b> · camera %{{customdata[0]}} · %{{customdata[3]}}<br>%{{customdata[1]}}"
+                    "<br>CO2 proxy: %{y:,.0f} g/km<br>Vehicles/image: %{customdata[2]:.1f}<extra></extra>"
+                ),
             ),
-            marker_size=7,
+            row=1, col=col,
         )
-        fig_carbon.update_layout(showlegend=False)
-        st.plotly_chart(fig_carbon, use_container_width=True)
-    with price_plot:
-        fig_price = px.box(
-            valid,
-            x="zone_label",
-            y="land_price_thb_per_sqwah",
-            color="zone_label",
-            color_discrete_map=ZONE_COLORS,
-            points="all",
-            custom_data=["camera_id", "district_en"],
-            labels={
-                "zone_label": "Side",
-                "land_price_thb_per_sqwah": "Land price (THB/sq.wah)",
-            },
-            title="Land price per camera",
+        fig.add_hline(
+            y=medians[zone], line=dict(color=TEXT_SECONDARY, width=1.5, dash="dash"),
+            annotation_text=f"median {medians[zone]:,.0f}", annotation_position="top right",
+            annotation_font=dict(color=TEXT_SECONDARY, size=12), row=1, col=col,
         )
-        fig_price.update_traces(
-            hoveron="points",
-            hovertemplate=(
-                "<b>%{customdata[0]}</b><br>District: %{customdata[1]}<br>"
-                "Land price: THB %{y:,.0f}/sq.wah<extra></extra>"
-            ),
-            marker_size=7,
+        fig.update_xaxes(
+            tickfont=dict(size=11, color=TEXT_SECONDARY), tickangle=0, showgrid=False,
+            title=dict(text="rank / camera", font=dict(size=11, color=TEXT_SECONDARY)), row=1, col=col,
         )
-        fig_price.update_layout(showlegend=False)
-        st.plotly_chart(fig_price, use_container_width=True)
+    y_max = max(frame["avg_co2_g_per_km"].max() for frame in ranked.values())
+    fig.update_layout(bargap=0.25)
+    fig.update_yaxes(range=[0, y_max * 1.12], tickformat=",", nticks=6)
+    fig.update_yaxes(title="CO2 proxy (g/km)", row=1, col=1)
+    fig.update_annotations(selector=dict(text=f"<b>{zones[0]}</b>"), font=dict(size=15, color=TEXT_PRIMARY))
+    if len(zones) > 1:
+        fig.update_annotations(selector=dict(text=f"<b>{zones[1]}</b>"), font=dict(size=15, color=TEXT_PRIMARY))
+    _style_figure(fig, height=480, legend=False)
+    fig.update_layout(margin=dict(t=44))
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def _lower_label(label: str) -> str:
+    """Lower-case a metric label for use mid-sentence, keeping acronyms like CO2."""
+    return label if label[:2].isupper() else label[0].lower() + label[1:]
+
+
+def _metric_axis_title(label: str) -> str:
+    unit = COMPARE_METRICS[label][1]
+    return f"{label} ({unit})" if unit else label
+
+
+def _correlation_sentence(x_label: str, y_label: str, r: float) -> str:
+    if abs(r) < 0.1:
+        return f"No clear link between {_lower_label(x_label)} and {_lower_label(y_label)}"
+    strength = "Strong" if abs(r) >= 0.6 else "Moderate" if abs(r) >= 0.3 else "Weak"
+    direction = "lower" if r < 0 else "higher"
+    return f"{strength} link: higher {_lower_label(x_label)} goes with {direction} {_lower_label(y_label)}"
+
+
+def render_relationships(camera_data: pd.DataFrame, x_label: str, y_label: str) -> None:
+    x_column, _, x_fmt = COMPARE_METRICS[x_label]
+    y_column, _, y_fmt = COMPARE_METRICS[y_label]
+    valid = camera_data.dropna(subset=[x_column, y_column]).copy()
+    if valid.empty:
+        st.info(f"{x_label} or {y_label} is unavailable for this selection.")
+        return
+    x = valid[x_column].to_numpy(dtype=float)
+    y = valid[y_column].to_numpy(dtype=float)
+    correlation = np.nan
+    if len(valid) >= 3 and np.ptp(x) > 0 and np.ptp(y) > 0:
+        correlation = float(np.corrcoef(x, y)[0, 1])
+
+    if np.isfinite(correlation):
+        title = f"{_correlation_sentence(x_label, y_label, correlation)} (r = {correlation:.2f}, n = {len(valid)})"
+    else:
+        title = f"{x_label} vs {y_label}"
+    subtitle = "One dot per camera. Line is a least-squares fit; exploratory only, not causal."
+    if "Population density" in (x_label, y_label):
+        subtitle += " Population density is per district, so cameras in the same district share a value."
+    _chart_heading(title, subtitle)
+
+    x_title, y_title = _metric_axis_title(x_label), _metric_axis_title(y_label)
+    fig = go.Figure()
+    for zone in [zone for zone in ZONE_LABELS.values() if zone in valid["zone_label"].unique()]:
+        subset = valid.loc[valid["zone_label"] == zone]
+        fig.add_trace(
+            go.Scatter(
+                x=subset[x_column], y=subset[y_column], name=zone, mode="markers",
+                marker=dict(size=11, color=ZONE_COLORS[zone], opacity=0.85, line=dict(color="white", width=2)),
+                customdata=np.stack([subset["camera_id"], subset["district_en"]], axis=-1),
+                hovertemplate=(
+                    "<b>Camera %{customdata[0]}</b> · %{customdata[1]}"
+                    f"<br>{x_label}: %{{x:{x_fmt}}}<br>{y_label}: %{{y:{y_fmt}}}<extra></extra>"
+                ),
+            )
+        )
+    if np.isfinite(correlation):
+        slope, intercept = np.polyfit(x, y, 1)
+        line_x = np.linspace(x.min(), x.max(), 50)
+        fig.add_trace(
+            go.Scatter(
+                x=line_x, y=slope * line_x + intercept, mode="lines", name="Trend",
+                line=dict(color=TEXT_PRIMARY, width=2), hoverinfo="skip",
+            )
+        )
+    top = valid.nlargest(1, y_column).iloc[0]
+    fig.add_annotation(
+        x=top[x_column], y=top[y_column],
+        text=f"<b>Highest {_lower_label(y_label)}: camera {top['camera_id']}</b><br>{top['district_en']}",
+        showarrow=True, arrowhead=0, arrowwidth=1, arrowcolor=TEXT_SECONDARY,
+        ax=60, ay=10, xanchor="left", align="left", font=dict(color=TEXT_PRIMARY, size=12), bgcolor="white",
+    )
+    fig.update_xaxes(title=x_title, tickformat=",")
+    fig.update_yaxes(title=y_title, tickformat=",", rangemode="tozero")
+    _style_figure(fig, height=420)
+    st.plotly_chart(fig, use_container_width=True)
+
+    render_side_distributions(
+        valid, tuple(dict.fromkeys((y_label, x_label, "Population density")))
+    )
+
+
+def _kde(values: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """Gaussian kernel density (Silverman bandwidth), scaled so the curve's peak is 1."""
+    values = values[np.isfinite(values)]
+    if len(values) < 2 or np.std(values) == 0:
+        return np.zeros_like(grid)
+    bandwidth = 1.06 * np.std(values, ddof=1) * len(values) ** (-1 / 5)
+    density = np.exp(-0.5 * ((grid[:, None] - values[None, :]) / bandwidth) ** 2).sum(axis=1)
+    return density / density.max()
+
+
+def render_side_distributions(camera_data: pd.DataFrame, labels: tuple[str, ...]) -> None:
+    zones = [zone for zone in ZONE_LABELS.values() if zone in camera_data["zone_label"].unique()]
+    medians = {
+        label: {zone: camera_data.loc[camera_data["zone_label"] == zone, COMPARE_METRICS[label][0]].median()
+                for zone in zones}
+        for label in labels
+    }
+    st.markdown("#### How the two sides are distributed")
+    notes = []
+    for label in labels:
+        if {"Phra Nakhon", "Thonburi"} <= set(zones):
+            higher = max(zones, key=lambda zone: medians[label][zone])
+            notes.append(f"{_lower_label(label)} is typically higher in {higher}")
+    st.caption(
+        "Smoothed distribution of cameras on each side (Phra Nakhon on top, Thonburi below, same scale). "
+        "Line = median. " + (("; ".join(notes)[:1].upper() + "; ".join(notes)[1:] + ".") if notes else "")
+    )
+
+    columns = st.columns(len(labels))
+    for column, label in zip(columns, labels):
+        metric, _, fmt = COMPARE_METRICS[label]
+        values = camera_data[metric].to_numpy(dtype=float)
+        spread = np.nanmax(values) - np.nanmin(values)
+        grid = np.linspace(max(0.0, np.nanmin(values) - 0.25 * spread), np.nanmax(values) + 0.25 * spread, 300)
+
+        fig = make_subplots(rows=len(zones), cols=1, shared_xaxes=True, vertical_spacing=0.08)
+        for row, zone in enumerate(zones, start=1):
+            zone_values = camera_data.loc[camera_data["zone_label"] == zone, metric].to_numpy(dtype=float)
+            curve = _kde(zone_values, grid)
+            color = ZONE_COLORS[zone]
+            fig.add_trace(
+                go.Scatter(
+                    x=grid, y=curve, mode="lines", name=zone, showlegend=False,
+                    line=dict(color=color, width=2), fill="tozeroy", fillcolor=_hex_to_rgba(color, 0.25),
+                    hovertemplate=f"<b>{zone}</b><br>{label}: %{{x:{fmt}}}<extra></extra>",
+                ),
+                row=row, col=1,
+            )
+            median_value = medians[label][zone]
+            fig.add_shape(
+                type="line", x0=median_value, x1=median_value, y0=0, y1=1.05,
+                line=dict(color=TEXT_PRIMARY, width=2), row=row, col=1,
+            )
+            fig.add_annotation(
+                x=median_value, y=1.05, text=f"median {median_value:{fmt}}", showarrow=False,
+                xanchor="left", yanchor="bottom", xshift=4, font=dict(color=TEXT_PRIMARY, size=11),
+                row=row, col=1,
+            )
+            fig.update_yaxes(
+                title=dict(text=zone, font=dict(color=TEXT_PRIMARY, size=12)), showticklabels=False,
+                showgrid=False, range=[0, 1.35], row=row, col=1,
+            )
+        fig.update_xaxes(showgrid=False)
+        fig.update_xaxes(title=_metric_axis_title(label), tickformat=",", nticks=6, row=len(zones), col=1)
+        _style_figure(fig, height=300, legend=False)
+        fig.update_xaxes(showgrid=False)
+        with column:
+            st.plotly_chart(fig, use_container_width=True)
 
 
 def _detail_table(camera_data: pd.DataFrame, level: str) -> pd.DataFrame:
@@ -1065,6 +1382,8 @@ def _detail_table(camera_data: pd.DataFrame, level: str) -> pd.DataFrame:
             "avg_co2_g_per_km",
             "land_price_thb_per_sqwah",
             "land_price_tier",
+            "subdistrict_pop_total",
+            "district_pop_density_per_km2",
         ]
         return camera_data[[column for column in columns if column in camera_data.columns]].copy()
     if level == "District":
@@ -1073,7 +1392,7 @@ def _detail_table(camera_data: pd.DataFrame, level: str) -> pd.DataFrame:
 
 
 def render_detail_table(camera_data: pd.DataFrame) -> None:
-    st.subheader("Camera and area data")
+    st.subheader("All cameras (table)")
     selector, download = st.columns([0.72, 0.28], vertical_alignment="bottom")
     with selector:
         level = st.radio(
@@ -1094,6 +1413,8 @@ def render_detail_table(camera_data: pd.DataFrame) -> None:
         "avg_co2_g_per_km": st.column_config.NumberColumn("CO2 proxy (g/km)", format="%,.2f"),
         "avg_co2_per_image": st.column_config.NumberColumn("CO2 proxy/image (g/km)", format="%,.2f"),
         "avg_co2_per_camera": st.column_config.NumberColumn("CO2 proxy/camera (g/km)", format="%,.2f"),
+        "subdistrict_pop_total": st.column_config.NumberColumn("Sub-district population", format="%,d"),
+        "district_pop_density_per_km2": st.column_config.NumberColumn("District density (people/km²)", format="%,.0f"),
     }
     with download:
         st.download_button(
@@ -1112,7 +1433,13 @@ def render_detail_table(camera_data: pd.DataFrame) -> None:
 
 
 def main() -> None:
-    st.title("Bangkok CCTV Traffic, CO2 Proxy, and Land Prices")
+    st.title("Bangkok traffic carbon hotspots")
+    st.markdown(
+        "Vehicles counted on Bangkok traffic cameras (CCTV), turned into a **CO2 proxy** "
+        "(vehicles in view × grams of CO2 each vehicle type emits per km). "
+        "Higher means more traffic emissions around that camera, compared across "
+        "Phra Nakhon (east bank) and Thonburi (west bank) and against land prices."
+    )
 
     try:
         camera, hourly, events, quality = load_data()
@@ -1139,14 +1466,7 @@ def main() -> None:
     ]
     selected_zones = all_zones
     with st.sidebar:
-        st.header("Filters")
-        st.markdown("**Map comparison**")
-        overlay_sides = st.checkbox(
-            "Overlay sides on one map",
-            value=True,
-            key="overlay_sides",
-            help="Turn off to show Phra Nakhon and Thonburi on separate maps.",
-        )
+        st.header("Time of day")
         available_hours = sorted(hourly["hour"].astype(int).unique().tolist())
         time_columns = st.columns(2)
         with time_columns[0]:
@@ -1171,24 +1491,30 @@ def main() -> None:
             hour for hour in available_hours if start_hour <= hour <= end_hour
         ]
         st.divider()
-        st.subheader("Map appearance")
+        st.header("Show on map")
+        district_shading = st.radio(
+            "District colour",
+            MAP_LAYERS,
+            key="map_layer",
+            label_visibility="collapsed",
+        )
+        st.divider()
+        map_options = st.expander("Map options", expanded=False)
+    with map_options:
+        overlay_sides = st.checkbox(
+            "Both sides on one map",
+            value=True,
+            key="overlay_sides",
+            help="Turn off to show Phra Nakhon and Thonburi on separate maps.",
+        )
         map_style = st.selectbox(
-            "Select Base Map Style",
+            "Base map",
             list(MAP_STYLES),
             index=1,
             key="map_style",
         )
 
-        st.divider()
-        st.subheader("Map layers")
-        st.markdown("**District layer**")
-        show_districts = st.checkbox("Boundaries and shading", value=True)
-        district_shading = st.radio(
-            "District fill",
-            ["CO2 proxy intensity", "Land price"],
-            horizontal=True,
-        )
-        st.markdown("**CO2 layer**")
+        show_districts = st.checkbox("District shading", value=True)
         show_carbon = st.checkbox("CO2 proxy overlay", value=True)
         carbon_overlay = st.radio(
             "CO2 display",
@@ -1196,7 +1522,6 @@ def main() -> None:
             horizontal=True,
             key="carbon_overlay",
         )
-        st.markdown("**Camera layer**")
         show_camera = st.checkbox("Camera dots", value=True)
 
     camera_metrics, _ = build_camera_metrics(
@@ -1218,17 +1543,18 @@ def main() -> None:
         st.stop()
 
     map_data = filtered_cameras.dropna(subset=["latitude", "longitude"])
-    district_metric = (
-        "land_price_thb_per_sqwah"
-        if district_shading == "Land price"
-        else "avg_co2_g_per_km"
-    )
-    district_values = (
-        map_data.groupby(map_data["district_en"].map(_district_key))[district_metric]
-        .mean()
-        .pipe(pd.to_numeric, errors="coerce")
-        .dropna()
-    )
+    if district_shading == "Population density":
+        district_values = pd.Series([d["density"] for d in load_district_population().values()], dtype=float)
+    else:
+        district_metric = (
+            "land_price_thb_per_sqwah" if district_shading == "Land price" else "avg_co2_g_per_km"
+        )
+        district_values = (
+            map_data.groupby(map_data["district_en"].map(_district_key))[district_metric]
+            .mean()
+            .pipe(pd.to_numeric, errors="coerce")
+            .dropna()
+        )
     map_value_range = (
         (float(district_values.min()), float(district_values.max()))
         if not district_values.empty
@@ -1242,13 +1568,14 @@ def main() -> None:
     )
 
     tab_overview, tab_relationships = st.tabs(
-        ["Zone comparison and map", "Relationships and camera details"]
+        ["Overview", "Hotspots and comparisons"]
     )
     with tab_overview:
-        st.header("Side-by-side summary")
+        render_key_findings(filtered_cameras, _emission_factors(camera), "Land price", "CO2 proxy")
+        st.subheader("Phra Nakhon vs Thonburi")
         render_zone_kpis(filtered_cameras)
 
-        st.header("Camera locations and metrics")
+        st.subheader("Where the cameras are")
         map_sides = [
             side
             for side in ZONE_LABELS.values()
@@ -1293,11 +1620,17 @@ def main() -> None:
             district_shading,
             carbon_overlay,
         )
-        render_vehicle_summary(filtered_cameras)
-        render_land_tier_comparison(filtered_cameras)
+        st.subheader("What drives the CO2 proxy")
+        render_hourly_profile(hourly, selected_zones, selected_hours)
+        contribution_column, tier_column = st.columns(2, gap="large")
+        with contribution_column:
+            render_vehicle_contribution(filtered_cameras, _emission_factors(camera))
+        with tier_column:
+            render_land_tier_comparison(filtered_cameras)
 
     with tab_relationships:
-        render_relationships(filtered_cameras)
+        render_top_hotspots_by_side(filtered_cameras)
+        render_relationships(filtered_cameras, "Land price", "CO2 proxy")
         render_detail_table(filtered_cameras)
 
     with st.expander("Methodology and limitations"):
