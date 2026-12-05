@@ -1,0 +1,5 @@
+﻿vehicle_type,vehicle_type_th,g_co2_per_vehicle_km_min,g_co2_per_vehicle_km_max,test_cycle,study_year,source_url,scraped_at
+HDDV,รถยนต์ดีเซลใหญ่,"1,080.3","1,280.9",Bangkok driving cycle (chassis dynamometer),2016,https://digital.car.chula.ac.th/chulaetd/16886,2026-12-05T07:03:36+00:00
+LDDV,รถยนต์ดีเซลเล็ก,231.9,338.1,Bangkok driving cycle (chassis dynamometer),2016,https://digital.car.chula.ac.th/chulaetd/16886,2026-12-05T07:03:36+00:00
+LDGV,รถยนต์เบนซิน,157.4,179.9,Bangkok driving cycle (chassis dynamometer),2016,https://digital.car.chula.ac.th/chulaetd/16886,2026-12-05T07:03:36+00:00
+MC,รถจักรยานยนต์,38.2,76.5,Bangkok driving cycle (chassis dynamometer),2016,https://digital.car.chula.ac.th/chulaetd/16886,2026-12-05T07:03:36+00:00
