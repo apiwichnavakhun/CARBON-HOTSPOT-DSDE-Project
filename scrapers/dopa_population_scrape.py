@@ -7,7 +7,7 @@ Fetches August 2026 (BE 2569, yymm=6908) Bangkok population across all 50 distri
 and 180 subdistricts to match the exact month of the Bangkok CCTV dataset.
 
 วิธีรัน:
-    python scrapers/scrape_web2.py
+    python scrapers/dopa_population_scrape.py
 """
 
 import time
@@ -48,7 +48,7 @@ def fetch_subdistricts(rcode: str) -> list[dict]:
     return resp.json()
 
 
-def scrape_web2() -> pd.DataFrame:
+def scrape_dopa_population() -> pd.DataFrame:
     scraped_at = datetime.now(BKK).isoformat(timespec="seconds")
     rows = []
 
@@ -86,7 +86,7 @@ def scrape_web2() -> pd.DataFrame:
 
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    df = scrape_web2()
+    df = scrape_dopa_population()
     df.to_csv(OUTPUT_PATH, index=False, encoding="utf-8-sig")
     print(f"Saved {len(df)} subdistricts ({df['rcode'].nunique()} districts) to {OUTPUT_PATH}")
 

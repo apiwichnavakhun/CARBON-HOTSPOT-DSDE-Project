@@ -5,7 +5,7 @@ Sources:
   2. Wikipedia (EN & TH) Bangkok 50 Districts tables (requests + BeautifulSoup -> district_en, area_km2)
 
 วิธีรัน:
-    python scrapers/scrape_web3.py
+    python scrapers/camera_location_area_scrape.py
 """
 
 import json
@@ -123,7 +123,7 @@ def reverse_geocode(lat: float, lon: float) -> dict:
     return resp.json()
 
 
-def scrape_web3() -> pd.DataFrame:
+def scrape_camera_location_area() -> pd.DataFrame:
     scraped_at = datetime.now(BKK).isoformat(timespec="seconds")
     df_cam = pd.read_csv(CCTV_CSV, encoding="utf-8-sig")
     df_wiki = scrape_wiki_districts_area()
@@ -185,7 +185,7 @@ def scrape_web3() -> pd.DataFrame:
 
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    df = scrape_web3()
+    df = scrape_camera_location_area()
     df.to_csv(OUTPUT_PATH, index=False, encoding="utf-8-sig")
     print(f"Saved {len(df)} rows to {OUTPUT_PATH}")
 
