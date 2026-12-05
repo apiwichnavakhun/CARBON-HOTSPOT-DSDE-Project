@@ -1,0 +1,27 @@
+# DuckLake / Lakehouse (ห้ามเอาขึ้น Git เพราะเก็บ Absolute Path ของแต่ละเครื่อง)
+project_lakehouse/
+*.ducklake
+*.ducklake.wal
+*.duckdb
+*.duckdb.wal
+
+# Exported files (เอาเครื่องหมาย # ออก ถ้าไม่อยากให้ไฟล์ใน exports/ ขึ้น Git)
+# exports/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Environment / API Keys (กันเผลอหลุด Key ตอนทำ Scraper)
+.env
+.env.*
+
+# OS files
+.DS_Store
+Thumbs.db
