@@ -1,92 +1,94 @@
 """
-Scraper Template for Web 2 -> saves raw CSV to raw_data/web2/
-รูปแบบตัวอย่าง: ดึงข้อมูลจาก API / JSON Endpoint (requests)
-(ถ้าเว็บที่ 2 เป็น HTML ธรรมดา สามารถใช้ pattern BeautifulSoup เหมือน scrape_web1.py ได้เลย)
+Scraper for Web 2 -> saves raw CSV to raw_data/web2/web2_dopa_population.csv
+Source: Department of Provincial Administration (DOPA / กรมการปกครอง) REST API
+URL: https://stat.bora.dopa.go.th/stat/statnew/statMenu/newStat/stat/
 
-ติดตั้ง Library (ครั้งเดียว):
-    pip install requests
+Fetches August 2026 (BE 2569, yymm=6908) Bangkok population across all 50 districts
+and 180 subdistricts to match the exact month of the Bangkok CCTV dataset.
 
 วิธีรัน:
     python scrapers/scrape_web2.py
 """
 
-import csv
 import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import requests
+import urllib3
 
-# ==========================================
-# Config (***Fix Here***)
-# ==========================================
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
 BKK = ZoneInfo("Asia/Bangkok")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "raw_data" / "web2"
+OUTPUT_PATH = OUTPUT_DIR / "web2_dopa_population.csv"
 
-# ***Fix Here***: ใส่ API URL ของเว็บที่ 2
-API_URL = "https://api.example.com/v1/items"
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept": "application/json",
-}
+BASE_URL = "https://stat.bora.dopa.go.th/stat/statnew/connectSAPI/stat_forward.php"
+YYMM = "6908"  # August 2569 BE = August 2026 CE
+HEADERS = {"User-Agent": "Mozilla/5.0 (DSDE-CEDT-2110403 CarbonHotspotProject)"}
 
-# ***Fix Here***: ชื่อคอลัมน์ต้องตรงกับ web2_bronze_schema ใน Notebook
-# (ไม่ต้องใส่ source_file_hash และ ingested_at เพราะ Notebook จะเติมให้ตอน Ingest)
-FIELDNAMES = ["record_id", "raw_name", "raw_metric", "raw_timestamp"]
+FIELDNAMES = [
+    "rcode", "district_th", "subdistrict_code", "subdistrict_th", "yymm_be",
+    "subdistrict_pop_male", "subdistrict_pop_female", "subdistrict_pop_total",
+    "district_pop_total", "scraped_at",
+]
 
 
-def scrape_web2() -> list[dict[str, str]]:
-    """ดึงข้อมูลจาก API ของเว็บที่ 2 แล้วคืนค่าเป็น list ของ dict"""
-    rows: list[dict[str, str]] = []
+def fetch_subdistricts(rcode: str) -> list[dict]:
+    inner_api = (
+        f"/api/statpophouse/v1/statpop/list?"
+        f"action=44&yymmBegin={YYMM}&yymmEnd={YYMM}"
+        f"&statType=0&statSubType=999&subType=99&cc=10&rcode={rcode}"
+    )
+    resp = requests.get(f"{BASE_URL}?API={inner_api}", headers=HEADERS, timeout=20, verify=False)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def scrape_web2() -> pd.DataFrame:
     scraped_at = datetime.now(BKK).isoformat(timespec="seconds")
+    rows = []
 
-    # ***Fix Here***: ปรับ query params / pagination ตาม API จริง
-    for page in range(1, 2):
-        resp = requests.get(
-            API_URL,
-            params={"page": page, "limit": 50},
-            headers=HEADERS,
-            timeout=15,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-
-        # ***Fix Here***: ปรับ key ให้ตรงกับโครงสร้าง JSON ที่ API ส่งกลับมา
-        items = payload.get("data", [])
-        for idx, item in enumerate(items, start=1):
+    for code_num in range(1001, 1051):
+        rcode = str(code_num)
+        data = fetch_subdistricts(rcode)
+        for item in data:
+            sub_name = str(item.get("lsttDesc", "")).replace("แขวง", "").strip()
+            if not sub_name:
+                continue
+            dist_name = (
+                str(item.get("lsrcodeDesc", ""))
+                .replace("ท้องถิ่นเขต", "")
+                .replace("เขต", "")
+                .strip()
+            )
             rows.append({
-                "record_id": str(item.get("id", f"W2-P{page}-{idx:03d}")),
-                "raw_name": str(item.get("name", "")),
-                "raw_metric": str(item.get("score", "")),
-                "raw_timestamp": str(item.get("updated_at", scraped_at)),
+                "rcode": rcode,
+                "district_th": dist_name,
+                "subdistrict_code": int(item.get("lstt", 0)),
+                "subdistrict_th": sub_name,
+                "yymm_be": item.get("lsyymm", YYMM),
+                "subdistrict_pop_male": int(item.get("lssumtotMale", 0)),
+                "subdistrict_pop_female": int(item.get("lssumtotFemale", 0)),
+                "subdistrict_pop_total": int(item.get("lssumtotTot", 0)),
             })
+        time.sleep(0.1)
 
-        time.sleep(0.5)
-
-    return rows
-
-
-def save_raw_csv(rows: list[dict[str, str]]) -> Path:
-    """บันทึกข้อมูลดิบเป็น CSV ลงใน raw_data/web2/"""
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    date_str = datetime.now(BKK).strftime("%Y-%m-%d")
-    output_path = OUTPUT_DIR / f"web2_{date_str}.csv"
-
-    with output_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
-        writer.writeheader()
-        writer.writerows(rows)
-
-    return output_path
+    df = pd.DataFrame(rows)
+    dist_totals = df.groupby("rcode")["subdistrict_pop_total"].transform("sum")
+    df["district_pop_total"] = dist_totals
+    df["scraped_at"] = scraped_at
+    return df[FIELDNAMES]
 
 
 def main() -> None:
-    print("Scraping Web 2...")
-    rows = scrape_web2()
-    output_path = save_raw_csv(rows)
-    print(f"Saved {len(rows)} rows -> {output_path}")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    df = scrape_web2()
+    df.to_csv(OUTPUT_PATH, index=False, encoding="utf-8-sig")
+    print(f"Saved {len(df)} subdistricts ({df['rcode'].nunique()} districts) to {OUTPUT_PATH}")
 
 
 if __name__ == "__main__":
