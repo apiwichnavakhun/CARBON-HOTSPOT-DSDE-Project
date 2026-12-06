@@ -1,4 +1,4 @@
-# Lakehouse notebook (lakehouse_template (1).ipynb)
+# Lakehouse notebook (lakehouse_pipeline.ipynb)
 pyducklake[pandas]
 pytz
 ipykernel
