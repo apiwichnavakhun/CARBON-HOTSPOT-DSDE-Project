@@ -1,49 +1,49 @@
-# รายงานโครงงาน: Bangkok Traffic Carbon Hotspot
+# Project Report: Bangkok Traffic Carbon Hotspot
 
-รายวิชา 2110403 Data Science and Data Engineering (DSDE)
+Course 2110403 Data Science and Data Engineering (DSDE)
 
-> ตัวเลขทุกตัวในรายงานนี้คำนวณจากตาราง Gold ใน `exports/` ซึ่งได้จากการรัน `lakehouse_pipeline.ipynb`
-> ข้อมูลกล้อง CCTV เก็บช่วง 25–31 สิงหาคม 2026 เวลา 06:00–21:00
-
----
-
-## 1. โจทย์ของโครงงาน
-
-กรุงเทพฯ มีกล้อง CCTV จราจรอยู่ทั่วเมือง แต่ภาพจากกล้องยังไม่ถูกนำมาใช้ประเมินว่า **คาร์บอนจากการจราจรกระจุกตัวอยู่ตรงไหน**
-
-โครงงานนี้จึงตั้งคำถามว่า
-
-1. **จุดไหนเป็น carbon hotspot** และฝั่ง **พระนคร (ฝั่งตะวันออก)** กับ **ธนบุรี (ฝั่งตะวันตก)** ของแม่น้ำเจ้าพระยาต่างกันอย่างไร
-2. **รถประเภทไหน** ปล่อย CO2 มากเกินสัดส่วนจำนวนรถ
-3. **ช่วงเวลาไหน** ของวันที่ปล่อยมากที่สุด
-4. ปริมาณ CO2 จากการจราจร **สัมพันธ์กับราคาที่ดินและความหนาแน่นประชากร** ของพื้นที่หรือไม่
-
-### ตัวชี้วัดหลัก: CO2 proxy
-
-เราไม่ได้วัด CO2 จากอากาศโดยตรง แต่สร้าง **CO2 proxy (g/km ต่อภาพ)** จากจำนวนรถที่เห็นในภาพ:
-
-```
-CO2 proxy = Σ (จำนวนรถประเภท k ในภาพ × ค่าการปล่อย CO2 ของรถประเภท k ต่อกิโลเมตร)
-```
-
-ค่าที่ได้หมายถึง "ถ้ารถทุกคันที่เห็นในภาพวิ่งไป 1 กม. จะปล่อย CO2 รวมกี่กรัม" ค่าสูงแปลว่าการจราจรตรงนั้นหนาแน่นและ/หรือมีรถใหญ่มาก
+> Every number in this report is computed from the Gold tables in `exports/`, produced by running `lakehouse_pipeline.ipynb`.
+> CCTV data covers 25–31 August 2026, 06:00–21:00.
 
 ---
 
-## 2. แหล่งข้อมูล
+## 1. Problem Statement
 
-| # | แหล่งข้อมูล | วิธีได้มา | ใช้ทำอะไร |
+Bangkok has traffic CCTV cameras all over the city, but their images are not used to estimate **where traffic carbon emissions concentrate**.
+
+This project asks:
+
+1. **Where are the carbon hotspots**, and how do **Phra Nakhon (east bank)** and **Thonburi (west bank)** of the Chao Phraya River compare?
+2. **Which vehicle types** emit CO2 out of proportion to their numbers?
+3. **What time of day** do emissions peak?
+4. Is traffic CO2 **related to land price and population density** in the surrounding area?
+
+### Key metric: CO2 proxy
+
+We do not measure CO2 in the air directly. Instead we build a **CO2 proxy (g/km per image)** from the vehicles visible in each image:
+
+```
+CO2 proxy = Σ (number of type-k vehicles in the image × CO2 emission factor of type k per km)
+```
+
+It means "if every vehicle in the image drove 1 km, how many grams of CO2 would they emit in total". A high value means dense traffic and/or many heavy vehicles at that spot.
+
+---
+
+## 2. Data Sources
+
+| # | Source | How it was collected | Used for |
 | :- | :--- | :--- | :--- |
-| 0 | ภาพจากกล้อง CCTV กรุงเทพฯ 22 ตัว (13,365 ภาพ) | สุ่มกล้อง + นับรถด้วย YOLO (`count_vehicle/`) | จำนวนรถ 4 ประเภทต่อภาพ |
-| 1 | ราคาประเมินที่ดิน กรมธนารักษ์ (2.28 ล้านแปลง) | data.go.th CKAN API | ราคาที่ดินรอบกล้อง (บาท/ตร.วา) |
-| 2 | ประชากรกรุงเทพฯ ส.ค. 2569 กรมการปกครอง (50 เขต 180 แขวง) | DOPA REST API | จำนวนและความหนาแน่นประชากร |
-| 3 | ตำแหน่งกล้อง + พื้นที่เขต | OSM Nominatim + Wikipedia | ชื่อถนน/แขวง/เขต และพื้นที่ (km²) |
-| 4 | ค่าการปล่อย CO2 ต่อผู้โดยสาร-กม. | Wikipedia (Environmental impact of transport) | ค่า EF ของรถยนต์ มอเตอร์ไซค์ รถบัส |
-| 5 | ค่าการปล่อย CO2 ของรถดีเซลใหญ่ ตามรอบขับขี่กรุงเทพฯ | วิทยานิพนธ์ จุฬาฯ (2016) | ค่า EF ของรถบรรทุก |
+| 0 | 22 Bangkok traffic CCTV cameras (13,365 images) | Camera sampling + YOLO vehicle counting (`count_vehicle/`) | Counts of 4 vehicle types per image |
+| 1 | Treasury Department appraised land prices (2.28 M parcels) | data.go.th CKAN API | Land price around each camera (THB/sq.wah) |
+| 2 | DOPA Bangkok population, Aug 2026 (50 districts, 180 subdistricts) | DOPA REST API | Population and population density |
+| 3 | Camera locations + district areas | OSM Nominatim + Wikipedia | Road / subdistrict / district names and area (km²) |
+| 4 | CO2 per passenger-km by transport mode | Wikipedia (Environmental impact of transport) | Emission factors for cars, motorcycles, buses |
+| 5 | CO2 of heavy-duty diesel vehicles on a Bangkok driving cycle | Chulalongkorn University thesis (2016) | Emission factor for trucks |
 
 ---
 
-## 3. ขั้นตอนการทำ
+## 3. Methodology
 
 ```
 CCTV images ─► count_vehicle/ (sampling, QC, YOLO) ─► raw_data/vehicle_counts.csv ─┐
@@ -54,125 +54,125 @@ Web / API   ─► scrapers/ (5 scripts)               ─► raw_data/*.csv    
                           exports/*.csv  ─►  dashboard/app.py (Streamlit)
 ```
 
-### 3.1 เลือกกล้องและนับรถ (`count_vehicle/`)
+### 3.1 Camera sampling and vehicle counting (`count_vehicle/`)
 
-1. **จัดกลุ่มกล้อง** ตามประเภทถนนและฝั่งเมือง (พระนคร / ธนบุรี) ด้วย OpenStreetMap Overpass
-2. **สุ่มกล้องแบบ spatially stratified** บนพิกัด UTM 47N ได้ฝั่งละ 11 ตัว รวม 22 ตัว ครอบคลุม 12 เขต
-3. **คัดภาพเสียออก** เช่น ภาพขาวล้วน ดำล้วน หรือภาพค้าง
-4. **นับรถด้วย YOLO** แยก 4 ประเภท (car, motorcycle, bus, truck) โดยปรับ confidence ตามเวลา (0.28 กลางวัน / 0.20 กลางคืน)
+1. **Classify cameras** by road type and city side (Phra Nakhon / Thonburi) using OpenStreetMap Overpass.
+2. **Spatially stratified sampling** on UTM 47N coordinates: 11 cameras per side, 22 in total, covering 12 districts.
+3. **Filter bad frames** such as blank white, blank black, or frozen images.
+4. **Count vehicles with YOLO** in 4 classes (car, motorcycle, bus, truck), with a time-adaptive confidence threshold (0.28 day / 0.20 night).
 
-ผลลัพธ์คือ 13,365 ภาพ เฉลี่ยกล้องละประมาณ 600 ภาพ ช่วง 25–31 ส.ค. 2026
+Result: 13,365 images, about 600 per camera, from 25–31 Aug 2026.
 
-### 3.2 ดึงข้อมูลจากเว็บ (`scrapers/`)
+### 3.2 Web scraping (`scrapers/`)
 
-- **ราคาที่ดิน:** แปลงพิกัดกล้องเป็นระวาง UTM ของกรมที่ดิน ใช้ค่ามัธยฐานของแปลงในกริด 500 ม. (ถ้ามีไม่ถึง 5 แปลงจึงใช้กริด 2 กม.)
-- **ประชากร:** ดึงเดือนเดียวกับช่วงเก็บภาพ (ส.ค. 2569) ทั้ง 50 เขต
-- **ตำแหน่ง:** reverse geocode พิกัดกล้องเป็นถนน แขวง เขต และดึงพื้นที่เขตจาก Wikipedia
-- **ค่าการปล่อย CO2:** scrape ตารางจาก Wikipedia และบทคัดย่อวิทยานิพนธ์จุฬาฯ
+- **Land price:** convert each camera's coordinates to Land Department UTM map sheets and take the median parcel price within the 500 m grid cell (falling back to the 2 km cell when it has fewer than 5 parcels).
+- **Population:** fetched for the same month as the images (Aug 2026), all 50 districts.
+- **Location:** reverse-geocode camera coordinates to road, subdistrict and district, and take district areas from Wikipedia.
+- **Emission factors:** scrape the tables from Wikipedia and the Chulalongkorn thesis abstract.
 
-### 3.3 Lakehouse แบบ Medallion (`lakehouse_pipeline.ipynb`)
+### 3.3 Medallion lakehouse (`lakehouse_pipeline.ipynb`)
 
-| ชั้น | สิ่งที่ทำ |
+| Layer | What it does |
 | :--- | :--- |
-| **Bronze** | เก็บข้อมูลดิบเป็น string ทั้งหมด พร้อม file hash และเวลา ingest มีระบบกันโหลดไฟล์ซ้ำ (anti-join จาก hash / รอบ scrape) |
-| **Silver** | กำหนด Data Contract (schema + ชนิดข้อมูล) ตรวจ missing / invalid ก่อน clean แปลงชนิดข้อมูล ลบซ้ำ และรวมค่า EF ให้เป็นรหัสรถเดียวกับข้อมูลนับรถ (0 = car, 1 = motorcycle, 2 = bus, 3 = truck) |
-| **Gold** | join ทุกตารางเป็นตารางพร้อมวิเคราะห์ 3 ตาราง: สรุปรายกล้อง (22 แถว), รายกล้อง-รายชั่วโมง (350 แถว), รายเขต (50 แถว) แล้ว export ไป `exports/` |
+| **Bronze** | Stores raw data as strings, with file hash and ingestion time. Duplicate loads are prevented by an anti-join on the file hash / scrape run. |
+| **Silver** | Enforces Data Contracts (schema + types), checks missing / invalid values before cleaning, casts types, deduplicates, and maps emission factors to the same vehicle codes as the counts (0 = car, 1 = motorcycle, 2 = bus, 3 = truck). |
+| **Gold** | Joins everything into 3 analysis-ready tables: per camera (22 rows), per camera-hour (350 rows), per district (50 rows), exported to `exports/`. |
 
-**ค่าการปล่อย CO2 ที่ใช้ (Silver `vehicle_emission_factors`)**
+**Emission factors used (Silver `vehicle_emission_factors`)**
 
-| ประเภทรถ | g CO2 / คัน-กม. | ที่มา |
+| Vehicle type | g CO2 / vehicle-km | Source |
 | :--- | ---: | :--- |
-| รถยนต์ (car) | 195 | Wikipedia: เฉลี่ยรถเล็ก/ใหญ่ × จำนวนผู้โดยสารเฉลี่ย |
-| มอเตอร์ไซค์ | 87 | Wikipedia |
-| รถบัส | 866 | Wikipedia |
-| รถบรรทุก | 1,179 | วิทยานิพนธ์จุฬาฯ: ค่ากลางของช่วง HDDV ตามรอบขับขี่กรุงเทพฯ |
+| Car | 195 | Wikipedia: average of small/large car × average occupancy |
+| Motorcycle | 87 | Wikipedia |
+| Bus | 866 | Wikipedia |
+| Truck | 1,179 | Chulalongkorn thesis: midpoint of the HDDV range on the Bangkok driving cycle |
 
 ### 3.4 Dashboard (`dashboard/app.py`)
 
-Dashboard ด้วย Streamlit + Plotly + pydeck มี 3 ส่วนหลัก:
+A Streamlit + Plotly + pydeck dashboard with 3 main parts:
 
-- **แผนที่:** เลือกได้ว่าจะแสดง CO2 proxy, ราคาที่ดิน หรือความหนาแน่นประชากร ระบายสีรายเขตพร้อมจุดกล้อง
-- **Overview:** ตัวเลขสรุปสำคัญ, CO2 ตามช่วงเวลาของวันแยกสองฝั่ง, สัดส่วนรถเทียบกับสัดส่วน CO2, CO2 ตามระดับราคาที่ดิน
-- **Hotspots and comparisons:** อันดับกล้องทุกตัวของแต่ละฝั่ง, ความสัมพันธ์ราคาที่ดินกับ CO2, และการกระจายของ CO2 / ราคาที่ดิน / ความหนาแน่นประชากรของสองฝั่ง
+- **Map:** choose to show CO2 proxy, land price, or population density, shaded by district with camera points.
+- **Overview:** key-finding tiles, CO2 by hour of day for both sides, vehicle share vs CO2 share, and CO2 by land-price tier.
+- **Hotspots and comparisons:** every camera ranked on each side, land price vs CO2, and distributions of CO2 / land price / population density for both sides.
 
-หลักการออกแบบกราฟ: หัวกราฟแต่ละอันเขียนเป็นข้อสรุป (insight) ที่คำนวณจากข้อมูลจริงตามช่วงเวลาที่เลือก ใช้การเทียบตำแหน่งบนสเกลเดียวกันเป็นหลัก และใช้สีคู่เดียวทั้งหน้า (น้ำเงิน = พระนคร, ส้ม = ธนบุรี)
+Chart design principles: every chart title states the insight, computed live from the data for the selected time window; comparisons use position on a common scale; one color pair is used throughout (blue = Phra Nakhon, orange = Thonburi).
 
 ---
 
-## 4. ผลการวิเคราะห์
+## 4. Results
 
-### 4.1 ฝั่งธนบุรีปล่อย CO2 มากกว่าพระนครราว 1.8 เท่า
+### 4.1 Thonburi emits about 1.8× more CO2 than Phra Nakhon
 
-| | พระนคร | ธนบุรี |
+| | Phra Nakhon | Thonburi |
 | :--- | ---: | ---: |
-| จำนวนกล้อง / ภาพ | 11 / 6,675 | 11 / 6,690 |
-| รถเฉลี่ยต่อภาพ | 3.8 | 6.6 |
-| CO2 proxy เฉลี่ย (g/km ต่อภาพ) | 1,298 | **2,350** |
-| CO2 proxy มัธยฐาน | 1,172 | **2,378** |
-| ราคาที่ดินมัธยฐาน (บาท/ตร.วา) | 75,000 | 52,000 |
-| ความหนาแน่นประชากรมัธยฐาน (คน/km²) | 5,198 | 11,084 |
+| Cameras / images | 11 / 6,675 | 11 / 6,690 |
+| Vehicles per image (mean) | 3.8 | 6.6 |
+| CO2 proxy, mean (g/km per image) | 1,298 | **2,350** |
+| CO2 proxy, median | 1,172 | **2,378** |
+| Land price, median (THB/sq.wah) | 75,000 | 52,000 |
+| Population density, median (people/km²) | 5,198 | 11,084 |
 
-กล้องทั่วไปฝั่งธนบุรี (ค่ามัธยฐาน) ปล่อยประมาณ **2 เท่า** ของฝั่งพระนคร
+The typical (median) Thonburi camera emits about **2×** the typical Phra Nakhon camera.
 
-### 4.2 Hotspot อันดับ 1 อยู่ฝั่งพระนคร แต่อันดับอื่นธนบุรีสูงกว่าทั้งหมด
+### 4.2 The #1 hotspot is in Phra Nakhon, but Thonburi is higher at every other rank
 
-- **กล้อง 277 (ราชเทวี, เกาะพญาไท)** สูงที่สุด **4,383 g/km** มีรถเฉลี่ย 13.4 คันต่อภาพ
-- อันดับ 2–5 อยู่ฝั่งธนบุรีทั้งหมด (เขตธนบุรี: กล้อง 1103, 26, 36, 1195 ระหว่าง 2,946–3,361 g/km)
-- เมื่อเทียบอันดับต่ออันดับ (#2 กับ #2, #3 กับ #3 …) ธนบุรีสูงกว่า **ทุกอันดับยกเว้น #1**
-- ฝั่งพระนครมี hotspot โดดเพียงจุดเดียว ส่วนฝั่งธนบุรีสูง "ทั้งแผง"
+- **Camera 277 (Ratchathewi, Ko Phaya Thai)** is the highest at **4,383 g/km**, averaging 13.4 vehicles per image.
+- Ranks 2–5 are all in Thonburi (Thon Buri district: cameras 1103, 26, 36, 1195, between 2,946 and 3,361 g/km).
+- Compared rank for rank (#2 vs #2, #3 vs #3, …), Thonburi is higher at **every rank except #1**.
+- Phra Nakhon has a single standout hotspot; Thonburi is high across the board.
 
-### 4.3 รถบรรทุกและรถบัสเป็นแค่ 18% ของรถ แต่ปล่อย CO2 56%
+### 4.3 Trucks and buses are only 18% of vehicles but emit 56% of CO2
 
-| ประเภทรถ | สัดส่วนจำนวนรถ | สัดส่วน CO2 |
+| Vehicle type | Share of vehicles | Share of CO2 |
 | :--- | ---: | ---: |
-| รถยนต์ | 77.5% | 43.1% |
-| รถบรรทุก | 12.3% | **41.1%** |
-| รถบัส | 6.0% | **14.8%** |
-| มอเตอร์ไซค์ | 4.3% | 1.1% |
+| Car | 77.5% | 43.1% |
+| Truck | 12.3% | **41.1%** |
+| Bus | 6.0% | **14.8%** |
+| Motorcycle | 4.3% | 1.1% |
 
-รถบรรทุก 1 คันปล่อยประมาณ **6 เท่า** ของรถยนต์ 1 คัน (1,179 เทียบกับ 195 g/km) การลดรถใหญ่จึงมีผลต่อ CO2 มากกว่าการลดจำนวนรถเล็กในสัดส่วนเท่ากัน
+One truck emits about **6×** as much as one car (1,179 vs 195 g/km), so reducing heavy vehicles cuts more CO2 than reducing the same share of small vehicles.
 
-> สัดส่วนมอเตอร์ไซค์ (4%) น่าจะต่ำกว่าความจริงของกรุงเทพฯ เพราะมอเตอร์ไซค์มีขนาดเล็กในภาพ CCTV ความละเอียดต่ำ ทำให้ YOLO ตรวจจับได้ยาก
+> The motorcycle share (4%) is likely below Bangkok's true share: motorcycles are small in low-resolution CCTV images, which makes them hard for YOLO to detect.
 
-### 4.4 ช่วงเวลา: ธนบุรีสูงกว่าเกือบทั้งวัน
+### 4.4 Time of day: Thonburi is higher almost all day
 
-- ธนบุรีสูงกว่าพระนครทุกชั่วโมงระหว่าง 06:00–21:00 อัตราส่วนเฉลี่ยราว **1.8 เท่า** (มัธยฐาน 1.9 เท่า)
-- ช่วง **09:00–15:00** ธนบุรีสูงกว่าราว **2 เท่า** แทบทุกชั่วโมง โดยพีคที่ 12:00 (3,030 g/km) ส่วนช่องว่างแคบที่สุดช่วงค่ำ
-- หลัง 18:00 ค่าลดลงมากทั้งสองฝั่ง ส่วนหนึ่งเป็นเพราะภาพมืดทำให้นับรถได้น้อยลง จึงไม่ควรตีความช่วงกลางคืนมากเกินไป
+- Thonburi is higher than Phra Nakhon in every hour from 06:00 to 21:00, by about **1.8×** on average (median 1.9×).
+- From **09:00 to 15:00** Thonburi is about **2×** higher in nearly every hour, peaking at 12:00 (3,030 g/km); the gap is narrowest in the evening.
+- After 18:00 values drop sharply on both sides, partly because dark images lower the vehicle counts, so night-time values should not be over-interpreted.
 
-### 4.5 ที่ดินยิ่งแพง CO2 ยิ่งต่ำ
+### 4.5 The more expensive the land, the lower the CO2
 
-- สหสัมพันธ์ระหว่างราคาที่ดินกับ CO2 proxy **r = −0.55** (n = 22, ระดับปานกลาง)
+- Correlation between land price and CO2 proxy: **r = −0.55** (n = 22, moderate).
 
-| ระดับราคาที่ดิน | กล้อง | CO2 proxy เฉลี่ย |
+| Land-price tier | Cameras | Mean CO2 proxy |
 | :--- | ---: | ---: |
 | Low (< 45k) | 4 | 2,675 |
 | Medium (45k–80k) | 11 | 1,949 |
 | High (80k–150k) | 5 | 1,332 |
 | Prime CBD (≥ 150k) | 2 | 663 |
 
-- พื้นที่ราคาถูกที่สุดปล่อยมากกว่าย่าน CBD ประมาณ **4 เท่า**
-- ความหนาแน่นประชากรของเขตสัมพันธ์ไปทางบวกกับ CO2 (**r = +0.45**)
+- The cheapest areas emit about **4×** more than the CBD.
+- District population density is positively correlated with CO2 (**r = +0.45**).
 
-คำอธิบายที่เป็นไปได้: ถนนสายหลักฝั่งธนบุรีและชานเมืองเป็นเส้นทางผ่านของรถบรรทุกและรถจากชานเมือง ขณะที่ย่าน CBD มีระบบรางและการจำกัดรถใหญ่ แต่ข้อมูลชุดนี้ **บอกได้แค่ความสัมพันธ์ ไม่ใช่เหตุและผล**
-
----
-
-## 5. ข้อจำกัด
-
-1. **CO2 proxy ไม่ใช่การวัด CO2 จริง** เป็นค่าประมาณจากจำนวนรถในภาพ ไม่ได้รวมความเร็ว ระยะทางที่วิ่ง หรือการติดเครื่องรอไฟแดง
-2. **ค่า EF มาจากหลายแหล่ง** รถยนต์ มอเตอร์ไซค์ และรถบัสใช้ค่าจากยุโรป (Wikipedia) มีแค่รถบรรทุกที่ใช้ค่าตามรอบขับขี่กรุงเทพฯ
-3. **ตัวอย่างเล็ก** 22 กล้องใน 12 เขต เก็บแค่ 1 สัปดาห์ ค่าสหสัมพันธ์จึงมีความไม่แน่นอนสูง
-4. **คุณภาพการนับของ YOLO** ลดลงช่วงกลางคืนและกับมอเตอร์ไซค์ มุมกล้องแต่ละตัวก็เห็นถนนกว้างไม่เท่ากัน
-5. **ราคาที่ดินและประชากรเป็นค่าระดับพื้นที่** (กริด 500 ม. / ระดับเขต) ไม่ใช่ค่าที่ตำแหน่งกล้องพอดี
+A possible explanation: main roads in Thonburi and the outer areas are through-routes for trucks and suburban traffic, while the CBD has rail transit and restrictions on heavy vehicles. This data, however, **shows correlation, not causation**.
 
 ---
 
-## 6. สรุป
+## 5. Limitations
 
-- เราสร้าง pipeline ครบตั้งแต่ภาพ CCTV → นับรถด้วย YOLO → scrape ข้อมูลประกอบ 5 แหล่ง → DuckLake Bronze/Silver/Gold → Streamlit dashboard
-- **ฝั่งธนบุรีเป็นพื้นที่ที่ CO2 จากการจราจรสูงกว่าอย่างสม่ำเสมอ** (ราว 1.8–2 เท่า) แม้ hotspot เดี่ยวที่สูงที่สุดจะอยู่ที่ราชเทวีฝั่งพระนคร
-- **รถใหญ่คือตัวขับหลัก** รถบรรทุกกับรถบัสเพียง 18% ของรถปล่อย 56% ของ CO2
-- **พื้นที่ที่ดินราคาถูกและประชากรหนาแน่นมี CO2 สูงกว่า** ชี้ว่าภาระมลพิษจากการจราจรอาจตกอยู่กับพื้นที่ที่มีทางเลือกน้อยกว่า ซึ่งควรศึกษาต่อด้วยข้อมูลที่มากขึ้น
+1. **The CO2 proxy is not a real CO2 measurement.** It is estimated from vehicles in the image and ignores speed, distance travelled, and idling at traffic lights.
+2. **Emission factors come from mixed sources.** Cars, motorcycles and buses use European values (Wikipedia); only trucks use a Bangkok driving-cycle value.
+3. **Small sample.** 22 cameras in 12 districts over one week, so the correlations carry high uncertainty.
+4. **YOLO counting quality** drops at night and for motorcycles, and each camera sees a different width of road.
+5. **Land price and population are area-level values** (500 m grid / district), not values at the exact camera location.
 
-**แนวทางต่อยอด:** เพิ่มจำนวนกล้องและระยะเวลาเก็บข้อมูล, ใช้ค่า EF ของไทยครบทุกประเภทรถ, เทียบกับข้อมูลคุณภาพอากาศจริง (เช่น สถานีวัด PM2.5 / NO2) และปรับโมเดลนับรถให้ดีขึ้นในเวลากลางคืน
+---
+
+## 6. Conclusion
+
+- We built a complete pipeline: CCTV images → YOLO vehicle counts → 5 scraped supporting sources → DuckLake Bronze/Silver/Gold → Streamlit dashboard.
+- **Thonburi consistently has higher traffic CO2** (about 1.8–2×), even though the single highest hotspot is in Ratchathewi on the Phra Nakhon side.
+- **Heavy vehicles are the main driver**: trucks and buses are just 18% of vehicles but emit 56% of CO2.
+- **Areas with cheaper land and denser population have higher CO2**, suggesting that the burden of traffic emissions may fall on areas with fewer alternatives, which deserves further study with more data.
+
+**Future work:** more cameras and a longer collection period, Thai emission factors for every vehicle type, comparison with real air-quality data (e.g. PM2.5 / NO2 stations), and a vehicle-counting model that performs better at night.
