@@ -1,5 +1,5 @@
 """
-Scraper for Web 1 -> saves raw CSV to raw_data/web1/web1_land_price.csv
+Scraper for Web 1 -> saves raw CSV to raw_data/web1_land_price.csv
 Source: The Treasury Department (กรมธนารักษ์) via Thailand Open Government Data (data.go.th CKAN API)
 Dataset: ราคาประเมินที่ดิน กรุงเทพมหานคร (2,281,482 parcels, THB/sq.wah)
 
@@ -22,7 +22,7 @@ BKK = ZoneInfo("Asia/Bangkok")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CCTV_CSV = PROJECT_ROOT / "raw_data" / "cctv_info.csv"
 CACHE_LAND_CSV = PROJECT_ROOT.parent / "data" / "raw" / "land_10_bangkok.csv"
-OUTPUT_DIR = PROJECT_ROOT / "raw_data" / "web1"
+OUTPUT_DIR = PROJECT_ROOT / "raw_data"
 OUTPUT_PATH = OUTPUT_DIR / "web1_land_price.csv"
 
 CKAN_SEARCH_URL = "https://data.go.th/api/3/action/package_search"

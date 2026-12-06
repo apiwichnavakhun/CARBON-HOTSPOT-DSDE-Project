@@ -1,5 +1,5 @@
 """
-Scraper for Web 3 -> saves raw CSV to raw_data/web3/web3_camera_location_area.csv
+Scraper for Web 3 -> saves raw CSV to raw_data/web3_camera_location_area.csv
 Sources:
   1. OpenStreetMap Nominatim Reverse Geocoding API (lat, lon -> road, subdistrict, district, postcode)
   2. Wikipedia (EN & TH) Bangkok 50 Districts tables (requests + BeautifulSoup -> district_en, area_km2)
@@ -22,7 +22,7 @@ from bs4 import BeautifulSoup
 BKK = ZoneInfo("Asia/Bangkok")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CCTV_CSV = PROJECT_ROOT / "raw_data" / "cctv_info.csv"
-OUTPUT_DIR = PROJECT_ROOT / "raw_data" / "web3"
+OUTPUT_DIR = PROJECT_ROOT / "raw_data"
 OUTPUT_PATH = OUTPUT_DIR / "web3_camera_location_area.csv"
 CACHE_JSON = OUTPUT_DIR / "_nominatim_cache.json"
 

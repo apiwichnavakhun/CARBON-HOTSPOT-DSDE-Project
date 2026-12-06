@@ -24,7 +24,7 @@ ZONE_LABELS = {
     "thon": "Thonburi",
 }
 ZONE_COLORS = {
-    # Categorical slots 1-2, validated for CVD separation (scripts/validate_palette.js).
+    # Categorical slots 1-2 with CVD-safe separation.
     "Phra Nakhon": "#257de0",  # = CI_BLUE
     "Thonburi": "#f47230",     # = CI_ORANGE
 }
@@ -144,7 +144,7 @@ def load_district_population() -> dict[str, dict[str, float]]:
 
 @st.cache_data(show_spinner=False)
 def load_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, int]]:
-    camera = _read_table("gold_dashboard_summary")
+    camera = _read_table("gold_camera_carbon_summary")
     hourly = _read_table("gold_hourly_carbon_summary")
     if not EVENTS_PATH.exists():
         raise FileNotFoundError(f"Image-level vehicle data was not found: {EVENTS_PATH}")
@@ -180,7 +180,7 @@ def load_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, int
             "land_price_thb_per_sqwah",
             "land_price_tier",
         ],
-        "gold_dashboard_summary",
+        "gold_camera_carbon_summary",
     )
     _require_columns(
         hourly,
@@ -216,7 +216,7 @@ def load_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, int
     )
 
     if camera["camera_id"].duplicated().any():
-        raise ValueError("gold_dashboard_summary must contain one row per camera_id")
+        raise ValueError("gold_camera_carbon_summary must contain one row per camera_id")
     if hourly.duplicated(["camera_id", "hour"]).any():
         raise ValueError("gold_hourly_carbon_summary contains duplicate camera_id/hour rows")
 
@@ -1650,8 +1650,9 @@ def main() -> None:
             """
         )
         st.caption(
-            "Gold tables: `exports/gold_dashboard_summary.csv` and "
-            "`exports/gold_hourly_carbon_summary.csv`. Source data is read-only; "
+            "Gold tables: `exports/gold_camera_carbon_summary.csv`, "
+            "`exports/gold_hourly_carbon_summary.csv`, and "
+            "`exports/gold_district_population_summary.csv`. Source data is read-only; "
             "dashboard filtering and aggregation are performed in memory."
         )
         st.caption(

@@ -1,5 +1,5 @@
 """
-Scraper for Web 2 -> saves raw CSV to raw_data/web2/web2_dopa_population.csv
+Scraper for Web 2 -> saves raw CSV to raw_data/web2_dopa_population.csv
 Source: Department of Provincial Administration (DOPA / กรมการปกครอง) REST API
 URL: https://stat.bora.dopa.go.th/stat/statnew/statMenu/newStat/stat/
 
@@ -23,7 +23,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 BKK = ZoneInfo("Asia/Bangkok")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_DIR = PROJECT_ROOT / "raw_data" / "web2"
+OUTPUT_DIR = PROJECT_ROOT / "raw_data"
 OUTPUT_PATH = OUTPUT_DIR / "web2_dopa_population.csv"
 
 BASE_URL = "https://stat.bora.dopa.go.th/stat/statnew/connectSAPI/stat_forward.php"

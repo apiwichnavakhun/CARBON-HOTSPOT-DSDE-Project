@@ -5,16 +5,15 @@ using requests + BeautifulSoup.
 Source :
     https://en.wikipedia.org/wiki/Environmental_impact_of_transport
 
-Tables scraped:
-  1. Passenger transport in Europe: "Transport means | Passengers average |
-     Emissions (g CO2/(km*pax))"
-  2. Freight: "Mode of Transport | kg of CO2 per Ton-Mile"
+Table scraped:
+  Passenger transport in Europe: "Transport means | Passengers average |
+  Emissions (g CO2/(km*pax))"
 
-Outputs (in scrapping/data/):
-  raw/environmental_impact_of_transport.html  - snapshot of the page that was parsed
-  passenger_emissions.csv  - one row per vehicle/occupancy, incl. g CO2 per vehicle-km
-  freight_emissions.csv    - one row per mode, incl. g CO2 per tonne-km
+Output:
+  raw_data/passenger_emissions.csv  - one row per vehicle/occupancy, incl. g CO2 per vehicle-km
 
+Run from the repo root:
+    python scrapers/passenger_emissions_scrape.py
 """
 
 from __future__ import annotations
@@ -30,12 +29,8 @@ from bs4 import BeautifulSoup, Tag
 URL = "https://en.wikipedia.org/wiki/Environmental_impact_of_transport"
 HEADERS = {"User-Agent": "DataSciStudentProject/1.0 (educational web scraping; python-requests)"}
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-RAW_DIR = DATA_DIR / "raw"
-
-KM_PER_MILE = 1.609344
-TONNE_PER_SHORT_TON = 0.90718474  # US "ton-mile" uses short tons
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+OUTPUT_PATH = PROJECT_ROOT / "raw_data" / "passenger_emissions.csv"
 
 
 # ---------- fetching ----------
@@ -114,24 +109,6 @@ def parse_passenger_table(soup: BeautifulSoup, scraped_at: str) -> list[dict]:
     return out
 
 
-def parse_freight_table(soup: BeautifulSoup, scraped_at: str) -> list[dict]:
-    table = find_table(soup, "Ton-Mile")
-    note = source_note(table)
-    rows = table_rows(table)[1:]
-    out = []
-    for mode, kg_per_tm in (r[:2] for r in rows if len(r) >= 2):
-        kg = to_number(kg_per_tm)
-        out.append({
-            "mode": mode,
-            "kg_co2_per_ton_mile": kg,
-            "g_co2_per_tonne_km": round(kg * 1000 / (KM_PER_MILE * TONNE_PER_SHORT_TON), 1) if kg else None,
-            "table_note": note,
-            "source_url": URL,
-            "scraped_at": scraped_at,
-        })
-    return out
-
-
 # ---------- output ----------
 
 def write_csv(path: Path, rows: list[dict]) -> None:
@@ -146,25 +123,16 @@ def main() -> None:
     scraped_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     html = fetch_html(URL)
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
-    (RAW_DIR / "environmental_impact_of_transport.html").write_text(html, encoding="utf-8")
-
     soup = BeautifulSoup(html, "lxml")
 
     passenger = parse_passenger_table(soup, scraped_at)
-    freight = parse_freight_table(soup, scraped_at)
-
-    write_csv(DATA_DIR / "passenger_emissions.csv", passenger)
-    write_csv(DATA_DIR / "freight_emissions.csv", freight)
+    write_csv(OUTPUT_PATH, passenger)
 
     print(f"Scraped {URL}")
-    print(f"\nPassenger ({len(passenger)} rows) -> data/passenger_emissions.csv")
+    print(f"\nPassenger ({len(passenger)} rows) -> {OUTPUT_PATH}")
     for r in passenger:
         print(f"  {r['vehicle_type']:<10} pax={r['avg_passengers']:<5} "
               f"{r['g_co2_per_passenger_km']:>6} g/pkm  -> {r['g_co2_per_vehicle_km']:>7} g/vehicle-km")
-    print(f"\nFreight ({len(freight)} rows) -> data/freight_emissions.csv")
-    for r in freight:
-        print(f"  {r['mode']:<12} {r['kg_co2_per_ton_mile']:>7} kg/ton-mile -> {r['g_co2_per_tonne_km']:>6} g/tonne-km")
 
 
 if __name__ == "__main__":
