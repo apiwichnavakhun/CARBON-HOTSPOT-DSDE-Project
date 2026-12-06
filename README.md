@@ -2,6 +2,8 @@
 
 An end-to-end Data Science & Data Engineering project analyzing traffic-related CO2 emission hotspots across Bangkok using CCTV vehicle detections, official appraised land prices, Bangkok district/subdistrict population statistics, and vehicle emission factors — built on a **DuckLake Medallion Architecture (Bronze → Silver → Gold)** with an interactive **Streamlit** dashboard.
 
+📄 **Project report (problem, method, results): [REPORT.md](REPORT.md)**
+
 ---
 
 ## Project Structure
@@ -40,6 +42,7 @@ CARBON-HOTSPOT-DSDE-Project/
 │   └── app.py
 ├── lakehouse_pipeline.ipynb        # DuckLake Bronze -> Silver -> Gold pipeline notebook
 ├── requirements.txt
+├── REPORT.md                       # Project report: problem, method, results
 └── README.md
 ```
 
