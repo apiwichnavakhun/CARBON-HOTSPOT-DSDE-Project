@@ -2,6 +2,8 @@
 
 Course 2110403 Data Science and Data Engineering (DSDE)
 
+**Live dashboard:** [https://carbonhotspot.streamlit.app/](https://carbonhotspot.streamlit.app/)
+
 > Every number in this report is computed from the Gold tables in `exports/`, produced by running `lakehouse_pipeline.ipynb`.
 > CCTV data covers 25–31 August 2026, 06:00–21:00.
 
@@ -88,6 +90,8 @@ Result: 13,365 images, about 600 per camera, from 25–31 Aug 2026.
 | Truck | 1,179 | Chulalongkorn thesis: midpoint of the HDDV range on the Bangkok driving cycle |
 
 ### 3.4 Dashboard (`dashboard/app.py`)
+
+Deployed on Streamlit Community Cloud: [https://carbonhotspot.streamlit.app/](https://carbonhotspot.streamlit.app/)
 
 A Streamlit + Plotly + pydeck dashboard with 3 main parts:
 

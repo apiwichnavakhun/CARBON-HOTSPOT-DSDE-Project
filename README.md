@@ -2,6 +2,8 @@
 
 An end-to-end Data Science & Data Engineering project analyzing traffic-related CO2 emission hotspots across Bangkok using CCTV vehicle detections, official appraised land prices, Bangkok district/subdistrict population statistics, and vehicle emission factors — built on a **DuckLake Medallion Architecture (Bronze → Silver → Gold)** with an interactive **Streamlit** dashboard.
 
+🌐 **Live dashboard: [https://carbonhotspot.streamlit.app/](https://carbonhotspot.streamlit.app/)**
+
 📄 **Project report (problem, method, results): [REPORT.md](REPORT.md)**
 
 ---
@@ -85,6 +87,8 @@ python scrapers/thai_vehicle_emissions_scrape.py
 Open `lakehouse_pipeline.ipynb` in Jupyter / VS Code and run all cells (`Run All`). This builds `project_lakehouse/` (Bronze → Silver → Gold) and exports the three Gold CSVs into `exports/`.
 
 ### 4. Run the Streamlit Dashboard
+
+The deployed version is live at [https://carbonhotspot.streamlit.app/](https://carbonhotspot.streamlit.app/) (Streamlit Community Cloud, auto-redeploys from `main`). To run it locally:
 
 ```powershell
 cd dashboard
